@@ -161,6 +161,8 @@ func TestParseStatus(t *testing.T) {
 		{"codex", "Logged in using ChatGPT\n", nil, "signed_in", "", "ChatGPT"},
 		{"codex", "Not logged in\n", errors.New("exit 1"), "signed_out", "", ""},
 		{"codex", "boom", errors.New("exit 2"), "unknown", "", ""},
+		{"antigravity", "Gemini Models\tWeekly Limit Remaining\t42%\t2026-12-08T06:23:29Z\n", nil, "signed_in", "", ""},
+		{"antigravity", "please log in", errors.New("exit 1"), "unknown", "", ""},
 		{"opencode", "DeepSeek          DEEPSEEK_API_KEY            environment\nOpenAI            OpenAI                      stored\n", nil, "signed_in", "DeepSeek, OpenAI", ""},
 		{"opencode", "\x1b[0m0 credentials\n", nil, "signed_out", "", ""},
 	} {

@@ -2,6 +2,7 @@ const KNOWN: Record<string, string> = {
   claude: "amber",
   codex: "ink",
   opencode: "sky",
+  antigravity: "violet",
   github: "ink",
   gitlab: "amber",
   bitbucket: "sky",

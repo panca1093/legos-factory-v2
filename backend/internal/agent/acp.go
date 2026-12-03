@@ -64,6 +64,9 @@ func agentProvider(command []string) string {
 		if strings.HasPrefix(filepath.Base(arg), "codex") {
 			return "codex"
 		}
+		if filepath.Base(arg) == "agy" {
+			return "antigravity"
+		}
 	}
 	return filepath.Base(command[0])
 }
@@ -80,6 +83,8 @@ func (h *ACPHarness) Name() string {
 		return "claude-acp"
 	case "codex":
 		return "codex-acp"
+	case "antigravity":
+		return "antigravity-acp"
 	}
 	return "opencode-acp"
 }
@@ -681,7 +686,7 @@ type acpConn struct {
 	once    sync.Once
 	closed  atomic.Bool
 
-	agent   string       // the harness provider: claude, codex or opencode
+	agent   string       // the harness provider: claude, codex, antigravity or opencode
 	cleanup func()       // removes per-run files once the agent has exited
 	refused atomic.Int32 // permission requests this connection answered with a refusal
 
@@ -845,7 +850,7 @@ func (c *acpConn) begin(method string, params any) (func(context.Context) (json.
 	}, nil
 }
 
-// rpcFailure turns "Authentication required" (-32000, answered by claude at session/prompt and by codex at session/new)
+// rpcFailure turns "Authentication required" (-32000, answered by claude at session/prompt and by codex and antigravity at session/new)
 // into a permanent error that names the agent: retrying cannot sign anyone in.
 func (c *acpConn) rpcFailure(method string, code int, msg string) error {
 	if code == -32000 && strings.Contains(strings.ToLower(msg), "authentication required") {
@@ -858,7 +863,7 @@ func (c *acpConn) rpcFailure(method string, code int, msg string) error {
 	return rpcError(method, msg)
 }
 
-var agentNames = map[string]string{"claude": "Claude", "codex": "Codex", "opencode": "OpenCode"}
+var agentNames = map[string]string{"claude": "Claude", "codex": "Codex", "antigravity": "Antigravity", "opencode": "OpenCode"}
 
 // rpcError keeps provider quota and invalid-request failures permanent, as a
 // quick scheduler retry cannot succeed.
@@ -1093,7 +1098,7 @@ func (c *acpConn) answerPermission(m acpMsg) {
 		c.reply(m.ID, p.Options, allow)
 		return
 	}
-	if c.agent == "codex" && !codexWrites(c.role) {
+	if (c.agent == "codex" || c.agent == "antigravity") && !codexWrites(c.role) {
 		c.reply(m.ID, p.Options, false)
 		return
 	}
@@ -1118,7 +1123,7 @@ func (c *acpConn) answerPermission(m acpMsg) {
 		allow = false
 	} else {
 		reads := p.ToolCall.Kind == "read" || p.ToolCall.Kind == "search" || p.ToolCall.Kind == "think"
-		allow = c.role == model.AgentBuilder || (c.agent == "codex" && c.role == model.AgentInspector) || (reads && (c.role != model.AgentChat || c.repo))
+		allow = c.role == model.AgentBuilder || ((c.agent == "codex" || c.agent == "antigravity") && c.role == model.AgentInspector) || (reads && (c.role != model.AgentChat || c.repo))
 		if reads && c.readsOwnSpill(callPaths(p.ToolCall.Locations, p.ToolCall.RawInput)) {
 			allow = true
 		} else if c.role == model.AgentChat && c.repo {

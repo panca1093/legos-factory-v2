@@ -48,6 +48,9 @@ var AgentSpecs = []AgentSpec{
 		InstallHint: "npm install -g @agentclientprotocol/codex-acp",
 		Roles:       allRoles,
 		statusCmd:   []string{"codex", "login", "status"}, loginCmd: []string{"codex", "login", "--device-auth"}},
+	{ID: "antigravity", Name: "Antigravity", Command: []string{"agy", "acp"},
+		InstallHint: "install the Antigravity CLI (agy) and sign in with `agy`", Roles: allRoles,
+		statusCmd: []string{"agy", "usage"}, loginCmd: []string{"agy"}},
 	{ID: "opencode", Name: "OpenCode", Command: []string{"opencode", "acp"},
 		InstallHint: "curl -fsSL https://opencode.ai/install | bash", Roles: allRoles,
 		statusCmd: []string{"opencode", "auth", "list", "--standalone"}, loginCmd: []string{"opencode", "auth", "login", "--standalone"}},
@@ -622,6 +625,11 @@ func parseStatus(agent string, out []byte, runErr error) accountStatus {
 		case strings.Contains(low, "logged in using"):
 			return accountStatus{Status: "signed_in", Plan: "API key"}
 		case strings.Contains(low, "logged in") && runErr == nil:
+			return accountStatus{Status: "signed_in"}
+		}
+		return unknown
+	case "antigravity":
+		if runErr == nil && strings.Contains(text, "Limit Remaining") {
 			return accountStatus{Status: "signed_in"}
 		}
 		return unknown

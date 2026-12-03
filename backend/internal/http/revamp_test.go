@@ -88,7 +88,7 @@ func TestAgentEndpointsArePerUser(t *testing.T) {
 			}
 		}
 	}
-	if err := json.Unmarshal([]byte(body), &list); err != nil || len(list.Agents) != 3 {
+	if err := json.Unmarshal([]byte(body), &list); err != nil || len(list.Agents) != 4 {
 		t.Fatalf("list: %s", body)
 	}
 	cl := list.Agents[0]

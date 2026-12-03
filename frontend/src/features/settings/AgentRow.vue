@@ -30,6 +30,7 @@ const genericLogin: Record<string, string> = {
   claude: "claude auth login",
   codex: "codex login --device-auth",
   opencode: "opencode auth login --standalone",
+  antigravity: "agy",
 };
 const adding = ref(false),
   label = ref("");
