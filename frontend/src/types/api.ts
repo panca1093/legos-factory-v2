@@ -280,7 +280,7 @@ export interface Overview {
 
 export type RoleKey =
   "foreman" | "architect" | "builder" | "inspector" | "chat";
-export type AgentID = "claude" | "codex" | "opencode";
+export type AgentID = "claude" | "codex" | "opencode" | "antigravity";
 
 export interface Settings {
   foreman_model?: string;

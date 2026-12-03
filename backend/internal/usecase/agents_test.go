@@ -139,6 +139,9 @@ func TestAgentAccountEnvPerAgent(t *testing.T) {
 			t.Fatalf("codex env %v args %v", env, args)
 		}
 	}
+	if _, err := a.CreateAccount(ctx, u, "antigravity", "x", nil); !errors.Is(err, ErrInvalid) {
+		t.Fatal(err)
+	}
 	if _, err := a.CreateAccount(ctx, u, "nope", "x", nil); !errors.Is(err, model.ErrAgentUnknown) {
 		t.Fatal(err)
 	}
@@ -161,6 +164,8 @@ func TestParseStatus(t *testing.T) {
 		{"codex", "Logged in using ChatGPT\n", nil, "signed_in", "", "ChatGPT"},
 		{"codex", "Not logged in\n", errors.New("exit 1"), "signed_out", "", ""},
 		{"codex", "boom", errors.New("exit 2"), "unknown", "", ""},
+		{"antigravity", "Gemini Models\tWeekly Limit Remaining\t42%\t2026-12-08T06:23:29Z\n", nil, "signed_in", "", ""},
+		{"antigravity", "please log in", errors.New("exit 1"), "unknown", "", ""},
 		{"opencode", "DeepSeek          DEEPSEEK_API_KEY            environment\nOpenAI            OpenAI                      stored\n", nil, "signed_in", "DeepSeek, OpenAI", ""},
 		{"opencode", "\x1b[0m0 credentials\n", nil, "signed_out", "", ""},
 	} {
@@ -183,9 +188,9 @@ func TestStatusIsCachedAndEnvScopedToAccount(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// claude, codex, opencode system accounts: one status command each, cached for the other two lists
-	if got := ft.runs.Load(); got != 3 {
-		t.Fatalf("status commands = %d, want 3", got)
+	// claude, codex, antigravity, opencode system accounts: one status command each, cached for the other two lists
+	if got := ft.runs.Load(); got != 4 {
+		t.Fatalf("status commands = %d, want 4", got)
 	}
 	n, _ := a.CreateAccount(ctx, u, "claude", "w", nil)
 	acc, err := a.Refresh(ctx, u, "claude", n.Account.ID)

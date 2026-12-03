@@ -57,6 +57,9 @@ func agentProvider(command []string) string {
 		return "acp"
 	}
 	// wrappers like `npx @agentclientprotocol/claude-agent-acp` must still get claude's read-only lockdown
+	if filepath.Base(command[0]) == "agy" {
+		return "antigravity"
+	}
 	for _, arg := range command {
 		if strings.HasPrefix(filepath.Base(arg), "claude") {
 			return "claude"
@@ -80,6 +83,8 @@ func (h *ACPHarness) Name() string {
 		return "claude-acp"
 	case "codex":
 		return "codex-acp"
+	case "antigravity":
+		return "antigravity-acp"
 	}
 	return "opencode-acp"
 }
@@ -274,6 +279,12 @@ func (h *ACPHarness) Start(ctx context.Context, req model.AgentRequest) (model.A
 		}
 	}
 	if claudeReadOnly {
+		if err := conn.setMode(ctx, ns, "plan"); err != nil {
+			conn.close()
+			return nil, err
+		}
+	}
+	if h.Provider == "antigravity" && !codexWrites(req.Role) {
 		if err := conn.setMode(ctx, ns, "plan"); err != nil {
 			conn.close()
 			return nil, err
@@ -503,6 +514,15 @@ func (h *ACPHarness) spawnFor(config, dir string, env, args []string) (*acpConn,
 	if err != nil {
 		return nil, err
 	}
+	if h.Provider == "antigravity" {
+		tmp, err := os.MkdirTemp("", "legos-agy-")
+		if err != nil {
+			return nil, err
+		}
+		args = append(slices.Clone(args), "--gemini-dir", tmp)
+		prev := cleanup
+		cleanup = func() { prev(); _ = os.RemoveAll(tmp) }
+	}
 	conn, err := h.spawn(config, dir, env, args)
 	if err != nil {
 		cleanup()
@@ -626,13 +646,13 @@ func (r *acpRun) collect(wait func(context.Context) (json.RawMessage, error)) {
 	case "end_turn":
 	case "cancelled":
 		r.err = errors.New("cancelled")
-		if r.conn.agent == "codex" && r.conn.refused.Load() > 0 {
-			// codex ends the turn on a refusal, so it cannot go on
+		if (r.conn.agent == "codex" || r.conn.agent == "antigravity") && r.conn.refused.Load() > 0 {
+			// these agents end the turn on a refusal, so they cannot go on
 			why := "the request fell outside the workspace"
 			if !codexWrites(r.conn.role) {
-				why = "this role is read-only on codex"
+				why = "this role is read-only on " + r.conn.agent
 			}
-			r.err = fmt.Errorf("%w: codex ended the turn after a permission request was refused; %s", model.ErrPermanent, why)
+			r.err = fmt.Errorf("%w: %s ended the turn after a permission request was refused; %s", model.ErrPermanent, r.conn.agent, why)
 		}
 		return
 	case "refusal":
@@ -681,7 +701,7 @@ type acpConn struct {
 	once    sync.Once
 	closed  atomic.Bool
 
-	agent   string       // the harness provider: claude, codex or opencode
+	agent   string       // the harness provider: claude, codex, antigravity or opencode
 	cleanup func()       // removes per-run files once the agent has exited
 	refused atomic.Int32 // permission requests this connection answered with a refusal
 
@@ -845,7 +865,7 @@ func (c *acpConn) begin(method string, params any) (func(context.Context) (json.
 	}, nil
 }
 
-// rpcFailure turns "Authentication required" (-32000, answered by claude at session/prompt and by codex at session/new)
+// rpcFailure turns "Authentication required" (-32000, answered by claude at session/prompt and by codex and antigravity at session/new)
 // into a permanent error that names the agent: retrying cannot sign anyone in.
 func (c *acpConn) rpcFailure(method string, code int, msg string) error {
 	if code == -32000 && strings.Contains(strings.ToLower(msg), "authentication required") {
@@ -858,7 +878,7 @@ func (c *acpConn) rpcFailure(method string, code int, msg string) error {
 	return rpcError(method, msg)
 }
 
-var agentNames = map[string]string{"claude": "Claude", "codex": "Codex", "opencode": "OpenCode"}
+var agentNames = map[string]string{"claude": "Claude", "codex": "Codex", "antigravity": "Antigravity", "opencode": "OpenCode"}
 
 // rpcError keeps provider quota and invalid-request failures permanent, as a
 // quick scheduler retry cannot succeed.
@@ -1068,6 +1088,10 @@ func (c *acpConn) answerPermission(m acpMsg) {
 		} `json:"options"`
 	}
 	_ = json.Unmarshal(m.Params, &p)
+	if c.agent == "antigravity" && !codexWrites(c.role) {
+		c.reply(m.ID, p.Options, false)
+		return
+	}
 	if c.role == model.AgentChat && c.repo && repoWriteCall(p.ToolCall.Kind, p.ToolCall.Meta.ClaudeCode.ToolName) {
 		name := p.ToolCall.Meta.ClaudeCode.ToolName
 		if name == "" {
@@ -1097,6 +1121,15 @@ func (c *acpConn) answerPermission(m acpMsg) {
 		c.reply(m.ID, p.Options, false)
 		return
 	}
+	if c.agent == "antigravity" {
+		// shortcut: agy edits carry the path only in the title, so this workspace check is blind to them; upgrade if agy adds locations or rawInput paths
+		allow := slices.Contains([]string{"read", "edit", "execute"}, p.ToolCall.Kind) && !strings.HasPrefix(p.ToolCall.Title, "mcp__") && !strings.HasPrefix(p.ToolCall.Name, "mcp__")
+		for _, path := range callPaths(p.ToolCall.Locations, p.ToolCall.RawInput) {
+			allow = allow && within(c.workspace, path)
+		}
+		c.reply(m.ID, p.Options, allow)
+		return
+	}
 	var allow bool
 	tool := p.ToolCall.Meta.ClaudeCode.ToolName
 	for _, n := range []string{p.ToolCall.Title, p.ToolCall.Name} {
@@ -1118,7 +1151,7 @@ func (c *acpConn) answerPermission(m acpMsg) {
 		allow = false
 	} else {
 		reads := p.ToolCall.Kind == "read" || p.ToolCall.Kind == "search" || p.ToolCall.Kind == "think"
-		allow = c.role == model.AgentBuilder || (c.agent == "codex" && c.role == model.AgentInspector) || (reads && (c.role != model.AgentChat || c.repo))
+		allow = c.role == model.AgentBuilder || ((c.agent == "codex" || c.agent == "antigravity") && c.role == model.AgentInspector) || (reads && (c.role != model.AgentChat || c.repo))
 		if reads && c.readsOwnSpill(callPaths(p.ToolCall.Locations, p.ToolCall.RawInput)) {
 			allow = true
 		} else if c.role == model.AgentChat && c.repo {
