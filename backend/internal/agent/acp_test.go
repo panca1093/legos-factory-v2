@@ -223,6 +223,9 @@ func fakeAgent(scenario string) {
 				reply(m.ID, map[string]any{"stopReason": "end_turn"})
 			case "auth":
 				send(map[string]any{"id": m.ID, "error": map[string]any{"code": -32000, "message": "Authentication required"}})
+			case "args":
+				update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": strings.Join(os.Args[1:], " ")}})
+				reply(m.ID, map[string]any{"stopReason": "end_turn"})
 			case "setcalls":
 				update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": strings.Join(setCalls, ",")}})
 				reply(m.ID, map[string]any{"stopReason": "end_turn"})

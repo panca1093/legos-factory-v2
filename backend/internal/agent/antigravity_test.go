@@ -1,9 +1,12 @@
 package agent
 
 import (
+	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"legos-factory/backend/internal/model"
 )
@@ -78,6 +81,41 @@ func TestACPAntigravityRefusedThenCancelled(t *testing.T) {
 	_, err := runFake(t, agyHarness(t, "permission-cancel", "ACP_FAKE_KIND=read", "ACP_FAKE_PATH="+ws+"/a.go"), model.AgentRequest{Role: model.AgentArchitect, WorkspaceDir: ws, Prompt: "go"})
 	if err == nil || !errors.Is(err, model.ErrPermanent) || !strings.Contains(err.Error(), "antigravity ended the turn") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestACPAntigravityRepoChatRefusesWritesWithoutAsking(t *testing.T) {
+	ws := t.TempDir()
+	for _, kind := range []string{"edit", "execute"} {
+		asked := 0
+		res, err := runFake(t, agyHarness(t, "permission", "ACP_FAKE_KIND="+kind, "ACP_FAKE_TITLE=write "+ws+"/a.go"),
+			model.AgentRequest{Role: model.AgentChat, WorkspaceDir: ws, Prompt: "go", RepoAccess: true,
+				OnPermission: func(_ context.Context, _ model.PermissionRequest) bool { asked++; return true }})
+		if err != nil || res.Text != "no" || asked != 0 {
+			t.Fatalf("%s: %q %v asked=%d", kind, res.Text, err, asked)
+		}
+	}
+}
+
+func TestACPAntigravityPrivateGeminiDir(t *testing.T) {
+	h := agyHarness(t, "args")
+	res, err := runFake(t, h, model.AgentRequest{Role: model.AgentBuilder, Prompt: "go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, dir, ok := strings.Cut(res.Text, "--gemini-dir ")
+	if !ok || !strings.Contains(dir, "legos-agy-") {
+		t.Fatalf("args = %q", res.Text)
+	}
+	deadline := time.Now().Add(8 * time.Second)
+	for {
+		if _, err := os.Stat(dir); os.IsNotExist(err) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s not removed", dir)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }
 

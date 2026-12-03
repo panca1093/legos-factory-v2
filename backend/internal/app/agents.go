@@ -178,7 +178,7 @@ func providerAgent(command []string) string {
 	for _, a := range command {
 		base := filepath.Base(a)
 		for _, s := range usecase.AgentSpecs {
-			if strings.HasPrefix(base, s.ID) {
+			if strings.HasPrefix(base, s.ID) || base == filepath.Base(s.Command[0]) {
 				return s.ID
 			}
 		}

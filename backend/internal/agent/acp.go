@@ -1088,6 +1088,10 @@ func (c *acpConn) answerPermission(m acpMsg) {
 		} `json:"options"`
 	}
 	_ = json.Unmarshal(m.Params, &p)
+	if c.agent == "antigravity" && !codexWrites(c.role) {
+		c.reply(m.ID, p.Options, false)
+		return
+	}
 	if c.role == model.AgentChat && c.repo && repoWriteCall(p.ToolCall.Kind, p.ToolCall.Meta.ClaudeCode.ToolName) {
 		name := p.ToolCall.Meta.ClaudeCode.ToolName
 		if name == "" {
@@ -1113,11 +1117,12 @@ func (c *acpConn) answerPermission(m acpMsg) {
 		c.reply(m.ID, p.Options, allow)
 		return
 	}
-	if (c.agent == "codex" || c.agent == "antigravity") && !codexWrites(c.role) {
+	if c.agent == "codex" && !codexWrites(c.role) {
 		c.reply(m.ID, p.Options, false)
 		return
 	}
 	if c.agent == "antigravity" {
+		// shortcut: agy edits carry the path only in the title, so this workspace check is blind to them; upgrade if agy adds locations or rawInput paths
 		allow := slices.Contains([]string{"read", "edit", "execute"}, p.ToolCall.Kind) && !strings.HasPrefix(p.ToolCall.Title, "mcp__") && !strings.HasPrefix(p.ToolCall.Name, "mcp__")
 		for _, path := range callPaths(p.ToolCall.Locations, p.ToolCall.RawInput) {
 			allow = allow && within(c.workspace, path)
