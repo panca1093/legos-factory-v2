@@ -57,15 +57,15 @@ func agentProvider(command []string) string {
 		return "acp"
 	}
 	// wrappers like `npx @agentclientprotocol/claude-agent-acp` must still get claude's read-only lockdown
+	if filepath.Base(command[0]) == "agy" {
+		return "antigravity"
+	}
 	for _, arg := range command {
 		if strings.HasPrefix(filepath.Base(arg), "claude") {
 			return "claude"
 		}
 		if strings.HasPrefix(filepath.Base(arg), "codex") {
 			return "codex"
-		}
-		if filepath.Base(arg) == "agy" {
-			return "antigravity"
 		}
 	}
 	return filepath.Base(command[0])
@@ -279,6 +279,12 @@ func (h *ACPHarness) Start(ctx context.Context, req model.AgentRequest) (model.A
 		}
 	}
 	if claudeReadOnly {
+		if err := conn.setMode(ctx, ns, "plan"); err != nil {
+			conn.close()
+			return nil, err
+		}
+	}
+	if h.Provider == "antigravity" && !codexWrites(req.Role) {
 		if err := conn.setMode(ctx, ns, "plan"); err != nil {
 			conn.close()
 			return nil, err
@@ -508,6 +514,15 @@ func (h *ACPHarness) spawnFor(config, dir string, env, args []string) (*acpConn,
 	if err != nil {
 		return nil, err
 	}
+	if h.Provider == "antigravity" {
+		tmp, err := os.MkdirTemp("", "legos-agy-")
+		if err != nil {
+			return nil, err
+		}
+		args = append(slices.Clone(args), "--gemini-dir", tmp)
+		prev := cleanup
+		cleanup = func() { prev(); _ = os.RemoveAll(tmp) }
+	}
 	conn, err := h.spawn(config, dir, env, args)
 	if err != nil {
 		cleanup()
@@ -631,13 +646,13 @@ func (r *acpRun) collect(wait func(context.Context) (json.RawMessage, error)) {
 	case "end_turn":
 	case "cancelled":
 		r.err = errors.New("cancelled")
-		if r.conn.agent == "codex" && r.conn.refused.Load() > 0 {
-			// codex ends the turn on a refusal, so it cannot go on
+		if (r.conn.agent == "codex" || r.conn.agent == "antigravity") && r.conn.refused.Load() > 0 {
+			// these agents end the turn on a refusal, so they cannot go on
 			why := "the request fell outside the workspace"
 			if !codexWrites(r.conn.role) {
-				why = "this role is read-only on codex"
+				why = "this role is read-only on " + agentNames[r.conn.agent]
 			}
-			r.err = fmt.Errorf("%w: codex ended the turn after a permission request was refused; %s", model.ErrPermanent, why)
+			r.err = fmt.Errorf("%w: %s ended the turn after a permission request was refused; %s", model.ErrPermanent, agentNames[r.conn.agent], why)
 		}
 		return
 	case "refusal":
@@ -1100,6 +1115,14 @@ func (c *acpConn) answerPermission(m acpMsg) {
 	}
 	if (c.agent == "codex" || c.agent == "antigravity") && !codexWrites(c.role) {
 		c.reply(m.ID, p.Options, false)
+		return
+	}
+	if c.agent == "antigravity" {
+		allow := slices.Contains([]string{"read", "edit", "execute"}, p.ToolCall.Kind) && !strings.HasPrefix(p.ToolCall.Title, "mcp__") && !strings.HasPrefix(p.ToolCall.Name, "mcp__")
+		for _, path := range callPaths(p.ToolCall.Locations, p.ToolCall.RawInput) {
+			allow = allow && within(c.workspace, path)
+		}
+		c.reply(m.ID, p.Options, allow)
 		return
 	}
 	var allow bool

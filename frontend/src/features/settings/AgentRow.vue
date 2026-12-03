@@ -30,7 +30,7 @@ const genericLogin: Record<string, string> = {
   claude: "claude auth login",
   codex: "codex login --device-auth",
   opencode: "opencode auth login --standalone",
-  antigravity: "agy",
+  antigravity: "agy acp --login",
 };
 const adding = ref(false),
   label = ref("");
@@ -377,7 +377,7 @@ const showBars = computed(() => {
         <button
           type="button"
           role="menuitem"
-          :disabled="!credentialsConfigured"
+          :disabled="!credentialsConfigured || agent.id === 'antigravity'"
           @click="startAdd"
         >
           Add account

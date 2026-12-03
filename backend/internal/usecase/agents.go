@@ -50,7 +50,7 @@ var AgentSpecs = []AgentSpec{
 		statusCmd:   []string{"codex", "login", "status"}, loginCmd: []string{"codex", "login", "--device-auth"}},
 	{ID: "antigravity", Name: "Antigravity", Command: []string{"agy", "acp"},
 		InstallHint: "install the Antigravity CLI (agy) and sign in with `agy`", Roles: allRoles,
-		statusCmd: []string{"agy", "usage"}, loginCmd: []string{"agy"}},
+		statusCmd: []string{"agy", "usage"}, loginCmd: []string{"agy", "acp", "--login"}},
 	{ID: "opencode", Name: "OpenCode", Command: []string{"opencode", "acp"},
 		InstallHint: "curl -fsSL https://opencode.ai/install | bash", Roles: allRoles,
 		statusCmd: []string{"opencode", "auth", "list", "--standalone"}, loginCmd: []string{"opencode", "auth", "login", "--standalone"}},
@@ -960,6 +960,9 @@ func (a *Agents) CreateAccount(ctx context.Context, u *model.User, agent, label 
 	spec, err := a.spec(agent)
 	if err != nil {
 		return nil, err
+	}
+	if spec.ID == "antigravity" {
+		return nil, fmt.Errorf("%w: Antigravity signs in once per OS user, so it has no extra accounts", ErrInvalid)
 	}
 	label = strings.TrimSpace(label)
 	if label == "" || len(label) > 60 {
