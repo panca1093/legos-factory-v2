@@ -650,9 +650,9 @@ func (r *acpRun) collect(wait func(context.Context) (json.RawMessage, error)) {
 			// these agents end the turn on a refusal, so they cannot go on
 			why := "the request fell outside the workspace"
 			if !codexWrites(r.conn.role) {
-				why = "this role is read-only on " + agentNames[r.conn.agent]
+				why = "this role is read-only on " + r.conn.agent
 			}
-			r.err = fmt.Errorf("%w: %s ended the turn after a permission request was refused; %s", model.ErrPermanent, agentNames[r.conn.agent], why)
+			r.err = fmt.Errorf("%w: %s ended the turn after a permission request was refused; %s", model.ErrPermanent, r.conn.agent, why)
 		}
 		return
 	case "refusal":

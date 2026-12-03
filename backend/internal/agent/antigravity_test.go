@@ -76,7 +76,7 @@ func TestACPAntigravityPlanMode(t *testing.T) {
 func TestACPAntigravityRefusedThenCancelled(t *testing.T) {
 	ws := t.TempDir()
 	_, err := runFake(t, agyHarness(t, "permission-cancel", "ACP_FAKE_KIND=read", "ACP_FAKE_PATH="+ws+"/a.go"), model.AgentRequest{Role: model.AgentArchitect, WorkspaceDir: ws, Prompt: "go"})
-	if err == nil || !errors.Is(err, model.ErrPermanent) || !strings.Contains(err.Error(), "Antigravity ended the turn") {
+	if err == nil || !errors.Is(err, model.ErrPermanent) || !strings.Contains(err.Error(), "antigravity ended the turn") {
 		t.Fatalf("err = %v", err)
 	}
 }
