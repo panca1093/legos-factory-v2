@@ -1,0 +1,96 @@
+export type PermissionLevel = "full" | "edits" | "ask";
+export type PersonaStatus = "working" | "waiting" | "ready";
+export type HarnessId = "claude" | "codex" | "opencode" | "agy";
+
+export interface Persona {
+  id: string;
+  name: string;
+  color: string;
+  soul: string;
+  template: string;
+  harness: string;
+  model: string;
+  permission: PermissionLevel;
+  mcp_allow: string[];
+  skills: string[];
+  greeting_rank: number;
+  status: PersonaStatus;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export type PersonaDraft = Pick<
+  Persona,
+  "name" | "color" | "soul" | "harness" | "model" | "permission"
+> &
+  Partial<Pick<Persona, "template" | "mcp_allow" | "skills">>;
+
+export interface Template {
+  id: string;
+  name: string;
+  color: string;
+  blurb: string;
+  soul: string;
+  permission: PermissionLevel;
+}
+
+export interface Harness {
+  id: string;
+  name: string;
+  cli: string;
+  installed: boolean;
+  signed_in: boolean;
+  state: "signed_in" | "signed_out" | "missing";
+  models_known: boolean;
+  used_by: string[];
+}
+
+export type DeliveryState =
+  | "queued"
+  | "running"
+  | "held"
+  | "done"
+  | "failed"
+  | "interrupted"
+  | "cancelled";
+
+export interface Delivery {
+  id: string;
+  message_id: string;
+  thread_id: string;
+  kind?: string;
+  lane: string;
+  to_id: string;
+  origin: string;
+  trust: "trusted" | "untrusted";
+  hop: number;
+  parent_id: string;
+  state: DeliveryState;
+  acted: boolean;
+  tainted: boolean;
+  taint_sources: string[];
+  attempt: number;
+  error: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Approval {
+  id: string;
+  delivery_id: string;
+  thread_id: string;
+  persona_id: string;
+  action: string;
+  server: string;
+  tool: string;
+  class: string;
+  reason: string;
+  taint_sources: string[];
+  state: "pending" | "approved" | "denied" | "expired";
+}
+
+export type RouteReason = "picked" | "thread" | "greeting order" | "only agent";
+export interface ChatRoute {
+  persona_id: string;
+  reason: RouteReason;
+}
