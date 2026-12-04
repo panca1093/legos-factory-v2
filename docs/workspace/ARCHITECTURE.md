@@ -60,7 +60,23 @@ Crash and restart: deliveries without a result are reconciled by id. A delivery 
 - One SQLite file in the data directory. New tables for agents, spaces, threads, messages and parts, deliveries, approvals, memory items and vectors.
 - Vectors are float32 blobs scored in Go; no SQLite extension (pure-Go driver).
 - Attachments and model files live beside the database.
-- *Open:* data directory. Option A reuses `~/.legos-factory` and migrates in place (existing accounts and threads carry over). Option B starts `~/Library/Application Support/Legos` fresh and imports on request (the web app keeps its data untouched). Decided in stage 0.
+- **Data directory: `~/.legos-factory`** (owner's decision, 2026-12-04), with a new layout inside. *Proposed, for the owner's review:*
+
+```
+~/.legos-factory/
+├── factory.db              ← one SQLite store (renamed legos.db at cutover)
+├── secret.key              ← unchanged
+├── accounts/<harness>/<id>/ ← unchanged: per-account CLI homes
+├── agents/<agent-id>/      ← per-agent state: session handles, soul history, memory exports
+├── spaces/<space-id>/      ← per-space app data
+│   ├── attachments/        ← was chat-files/
+│   └── worktrees/          ← was worktrees/ (SDLC procedure runs)
+├── models/                 ← ONNX models, downloaded on first use
+├── logs/
+└── legacy/                 ← knowledge/, chat/, stacks/, agent-probe/ moved here at cutover
+```
+
+  Until cutover the web app on `main` uses the same `factory.db`, so workspace migrations only add tables and columns, and files move only in the stage 7 migration.
 
 ## 5. Harnesses
 

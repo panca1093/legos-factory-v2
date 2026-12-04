@@ -107,7 +107,7 @@ The prototype's ten steps. Each is a requirement.
 ## 10. Open questions
 
 1. Router model and its fallback when no cheap model is available.
-2. Data directory: reuse `~/.legos-factory` or a fresh store under `~/Library/Application Support/Legos`.
+2. Data directory layout inside `~/.legos-factory` (proposal in `ARCHITECTURE.md` §4, awaiting the owner).
 3. Migration of existing work orders, per-role accounts and playbooks.
 4. Default souls: final text for each template (the prototype has Kai and Inspector).
 5. Whether `ask_agent` may ever answer in a side thread (POSITION allows it; the prototype only shows same-thread).

@@ -140,7 +140,7 @@ The work-order state machine stays as a **procedure** an agent can start when wo
 ## Open questions
 
 1. **Router model:** which account and model run the classifier, and what happens when no account is cheap?
-2. **Data directory:** does the desktop app reuse `~/.legos-factory` or start a fresh store (see `ARCHITECTURE.md` §Data)?
+2. **Data directory:** `~/.legos-factory` is kept; its new layout is proposed in `ARCHITECTURE.md` §4.
 3. **Migration:** how existing work orders, per-role accounts and playbooks move into the new shape.
 4. **Naming:** "Factory" names the platform settings; does the SDLC procedure need its own name?
 5. **Gateways** (Discord first): when, and their default trust level.
