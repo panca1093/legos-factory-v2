@@ -95,3 +95,9 @@
 .lg-thread-menu .lg-menu .head { padding: 4px 8px 6px; margin-bottom: 2px; }
 .lg-thread-menu .lg-menu button { gap: var(--space-2); padding: 6px 8px; font-size: 13px; }
 .lg-thread-menu .lg-menu .icon { width: 14px; height: 14px; }
+.lg-thread-pane .lg-scroll { padding-inline: 56px; }
+.lg-step-name[data-verb] { padding: 1px 7px; border-radius: var(--radius-xs); font-size: 11.5px; background: color-mix(in srgb, var(--crew-cataloger) 22%, var(--surface)); color: color-mix(in srgb, var(--crew-cataloger) 45%, var(--ink)); }
+.lg-step-name[data-verb="read"], .lg-step-name[data-verb="search"] { background: var(--info-soft); color: var(--info); }
+.lg-step-name[data-verb="shell"] { background: var(--warning-soft); color: var(--warning); }
+.lg-step-name[data-verb="edit"] { background: color-mix(in srgb, var(--crew-architect) 22%, var(--surface)); color: color-mix(in srgb, var(--crew-architect) 55%, var(--ink)); }
+.lg-reply .md :is(th, td) { overflow-wrap: break-word; }

@@ -95,6 +95,7 @@ onBeforeUnmount(() => document.removeEventListener("keydown", shortcut));
           @click="ui.sideOpen.value = !ui.sideOpen.value"
           ><PanelLeft class="icon"
         /></IconButton>
+        <span class="lg-tb-name">Legos</span>
       </div>
       <ThreadTabs v-if="ui.tabs.value.length" />
       <div v-else class="crumb">

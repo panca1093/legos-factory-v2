@@ -125,3 +125,4 @@
 .lg-side-icons { display: flex; gap: 2px; }
 .lg-side-icons .lg-tb-btn { color: var(--muted); }
 .lg-settings-wrap .lg-titlebar.native { padding-left: 84px; }
+.lg-tb-name { margin-left: 6px; font: 600 14px/1 var(--font-display); color: var(--ink); letter-spacing: -0.01em; user-select: none; }

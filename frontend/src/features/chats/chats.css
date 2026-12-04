@@ -219,8 +219,8 @@
   font-size: 12.5px;
   padding: 1px 5px;
   border-radius: var(--radius-xs);
-  background: var(--tint);
-  color: var(--accent);
+  background: var(--info-soft);
+  color: var(--info);
 }
 .md pre {
   overflow: auto;

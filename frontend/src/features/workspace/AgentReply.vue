@@ -102,7 +102,12 @@ const waiting = computed(
                 class="icon"
               />
             </span>
-            <b class="lg-step-name" :title="s.name">{{ stepLabel(s).verb }}</b>
+            <b
+              class="lg-step-name"
+              :data-verb="stepLabel(s).verb"
+              :title="s.name"
+              >{{ stepLabel(s).verb }}</b
+            >
             <span
               v-if="stepLabel(s).arg"
               class="lg-step-arg"
