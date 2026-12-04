@@ -39,6 +39,8 @@ type ACPHarness struct {
 	kept     map[string]*keptConn // idle sessions kept open after a Keep run, by session id
 	// IdleTTL closes a kept session nobody continued; 0 means defaultIdleTTL.
 	IdleTTL time.Duration
+
+	httpMCP atomic.Int32 // from initialize: 0 not asked yet, 1 the agent takes HTTP MCP servers, 2 it does not
 }
 
 const defaultIdleTTL = 20 * time.Minute
@@ -73,6 +75,18 @@ func agentProvider(command []string) string {
 
 // SupportsMCP reports that the harness starts MCP servers: only claude does.
 func (h *ACPHarness) SupportsMCP() bool { return h.Provider == "claude" }
+
+// SupportsHTTPMCP reports that the agent's initialize answer lists mcpCapabilities.http; the first call starts the agent once to ask.
+func (h *ACPHarness) SupportsHTTPMCP(ctx context.Context) bool {
+	if h.httpMCP.Load() == 0 {
+		if err := os.MkdirAll(h.probe, 0o755); err == nil {
+			if conn, err := h.spawnFor(acpRoleConfig(model.AgentForeman), h.probe, nil, nil); err == nil {
+				conn.close()
+			}
+		}
+	}
+	return h.httpMCP.Load() == 1
+}
 
 // TakesEnv reports that a run's req.Env reaches the agent process.
 func (h *ACPHarness) TakesEnv() bool { return true }
@@ -240,8 +254,12 @@ func (h *ACPHarness) Start(ctx context.Context, req model.AgentRequest) (model.A
 	conn.role, conn.repo, conn.workspace, conn.onStep, conn.onText, conn.onPerm = req.Role, repo, req.WorkspaceDir, req.OnStep, req.OnText, req.OnPermission
 	claudeReadOnly := h.Provider == "claude" && req.Role != model.AgentBuilder && !repo // plan mode would refuse the shell and edit calls a repo chat sends for approval
 	var meta map[string]any
-	var servers []model.MCPServer // OpenCode and Codex get none: per-tool removal was only verified on claude-agent-acp
-	if h.Provider == "claude" {
+	var servers []model.MCPServer
+	if req.MCPHub && !conn.httpMCP {
+		conn.close()
+		return nil, errors.New("ACP agent does not support HTTP MCP")
+	}
+	if h.Provider == "claude" || req.MCPHub {
 		servers = req.MCP
 		conn.mcpAllow = map[string]bool{}
 		for _, n := range req.MCPAllow {
@@ -251,6 +269,8 @@ func (h *ACPHarness) Start(ctx context.Context, req model.AgentRequest) (model.A
 		for _, n := range req.MCPAsk {
 			conn.mcpAsk[n] = true
 		}
+	}
+	if h.Provider == "claude" {
 		switch req.Role {
 		case model.AgentBuilder:
 			meta = claudeBuilderMeta
@@ -567,6 +587,9 @@ func (h *ACPHarness) spawn(config, dir string, runEnv, runArgs []string) (*acpCo
 			PromptCapabilities struct {
 				EmbeddedContext bool `json:"embeddedContext"`
 			} `json:"promptCapabilities"`
+			MCPCapabilities struct {
+				HTTP bool `json:"http"`
+			} `json:"mcpCapabilities"`
 		} `json:"agentCapabilities"`
 		Meta struct {
 			Steering struct {
@@ -577,6 +600,12 @@ func (h *ACPHarness) spawn(config, dir string, runEnv, runArgs []string) (*acpCo
 	_ = json.Unmarshal(raw, &init)
 	c.steering = init.Meta.Steering.Supported
 	c.embedded = init.Capabilities.PromptCapabilities.EmbeddedContext
+	c.httpMCP = init.Capabilities.MCPCapabilities.HTTP
+	if c.httpMCP {
+		h.httpMCP.Store(1)
+	} else {
+		h.httpMCP.Store(2)
+	}
 	return c, nil
 }
 
@@ -691,6 +720,7 @@ func (r *acpRun) collect(wait func(context.Context) (json.RawMessage, error)) {
 // ---- connection ----
 
 type acpConn struct {
+	httpMCP bool
 	cmd     *exec.Cmd
 	w       io.WriteCloser
 	wmu     sync.Mutex
@@ -1143,7 +1173,7 @@ func (c *acpConn) answerPermission(m acpMsg) {
 		}
 	}
 	if strings.HasPrefix(tool, "mcp__") {
-		allow = c.mcpAllow[tool]
+		allow = c.mcpAllow[tool] || c.mcpAllow[serverEntry(tool)]
 		if allow && c.mcpAsk[tool] {
 			c.mu.Lock()
 			onPerm := c.onPerm
@@ -1170,6 +1200,13 @@ func (c *acpConn) answerPermission(m acpMsg) {
 		}
 	}
 	c.reply(m.ID, p.Options, allow)
+}
+
+// serverEntry is the allow-list entry that admits every tool of tool's server ("mcp__legos" for "mcp__legos__github__get_pr"); the hub gates each call itself.
+func serverEntry(tool string) string {
+	rest, _ := strings.CutPrefix(tool, "mcp__")
+	name, _, _ := strings.Cut(rest, "__")
+	return "mcp__" + name
 }
 
 // repoWriteCall is a shell or file-changing call, which a repo chat puts to the user instead of deciding itself.

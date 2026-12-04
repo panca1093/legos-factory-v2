@@ -67,6 +67,9 @@ func fakeAgent(scenario string) {
 			if os.Getenv("ACP_FAKE_EMBEDDED") != "" {
 				res["agentCapabilities"] = map[string]any{"promptCapabilities": map[string]any{"image": true, "embeddedContext": true}}
 			}
+			if os.Getenv("ACP_FAKE_HTTP_MCP") != "" {
+				res["agentCapabilities"] = map[string]any{"mcpCapabilities": map[string]any{"http": true, "sse": true}}
+			}
 			if scenario == "steer" || scenario == "steer-exit" {
 				res["_meta"] = map[string]any{"steering": map[string]any{"supported": true}}
 			}
@@ -513,6 +516,44 @@ func TestACPModels(t *testing.T) {
 	}
 	if len(models) != 3 || models[1].ProviderID != "opencode-go" || models[1].ModelID != "kimi" || models[1].Name != "opencode-go/Kimi" {
 		t.Fatalf("models = %+v", models)
+	}
+}
+
+func TestACPRecordsHTTPMCPCapabilityFromInitialize(t *testing.T) {
+	for _, c := range []struct {
+		env  []string
+		want bool
+	}{{[]string{"ACP_FAKE_HTTP_MCP=1"}, true}, {nil, false}} {
+		h := fakeHarness(t, "ok", c.env...)
+		h.Provider = "claude"
+		if got := h.SupportsHTTPMCP(context.Background()); got != c.want {
+			t.Fatalf("env %v: SupportsHTTPMCP = %v", c.env, got)
+		}
+	}
+}
+
+func TestACPCapableNonClaudeReceivesHub(t *testing.T) {
+	h := fakeHarness(t, "ok", "ACP_FAKE_HTTP_MCP=1", "ACP_FAKE_CODEX=1")
+	h.Provider = "codex"
+	if !h.SupportsHTTPMCP(context.Background()) {
+		t.Fatal("HTTP MCP capability was not picked up")
+	}
+	res, err := runFake(t, h, model.AgentRequest{
+		Role:   model.AgentChat,
+		MCPHub: true,
+		MCP:    []model.MCPServer{{Name: "legos", Transport: model.MCPHTTP, URL: "http://localhost/hub"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Text, `\"name\":\"legos\"`) {
+		t.Fatalf("session/new did not receive the hub: %s", res.Text)
+	}
+}
+
+func TestACPServerWideAllowAdmitsEveryToolOfThatServer(t *testing.T) {
+	if serverEntry("mcp__legos__github__get_pr") != "mcp__legos" || serverEntry("mcp__docs__read") != "mcp__docs" {
+		t.Fatalf("serverEntry: %s %s", serverEntry("mcp__legos__github__get_pr"), serverEntry("mcp__docs__read"))
 	}
 }
 

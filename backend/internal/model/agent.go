@@ -34,10 +34,11 @@ type AgentRequest struct {
 	RepoAccess   bool            // chat only: the agent may read and search WorkspaceDir
 	Env          []string        // extra environment for the agent process: the account the run uses
 	Args         []string        // extra arguments for the agent command
-	MCP          []MCPServer     // MCP servers to start with the session (claude only)
-	MCPAllow     []string        // mcp__<server>__<tool> names the session may call
-	MCPDeny      []string        // mcp__<server>__<tool> names to remove from the session
-	MCPAsk       []string        // MCPAllow entries that need a human's approval for each call
+	MCP          []MCPServer     // MCP servers to start with the session
+	MCPHub       bool
+	MCPAllow     []string // mcp__<server>__<tool> names the session may call
+	MCPDeny      []string // mcp__<server>__<tool> names to remove from the session
+	MCPAsk       []string // MCPAllow entries that need a human's approval for each call
 
 	// OnPermission decides an MCPAsk call; optional, nil rejects it.
 	OnPermission func(context.Context, PermissionRequest) bool

@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"legos-factory/backend/internal/gate"
+	"legos-factory/backend/internal/hub"
 	"legos-factory/backend/internal/mailbox"
 	"legos-factory/backend/internal/model"
 )
@@ -23,6 +24,7 @@ type turnGate struct {
 	delivery *mailbox.Delivery
 	persona  *model.Persona  // nil: no agent, every writing call asks the user
 	userAsk  map[string]bool // MCP tools the user set to ask, set before the agent starts
+	hubRO    map[string]bool // discovered read_only of the hub tools this turn, keyed server__tool
 }
 
 func (g *turnGate) snapshot() gate.Turn {
@@ -73,6 +75,11 @@ func (c *Chat) beginDelivery(ctx context.Context, u *model.User, chatID string, 
 func stepCall(t model.AgentTool) (server, tool string, input map[string]any) {
 	if rest, ok := strings.CutPrefix(t.Name, "mcp__"); ok {
 		if s, n, ok := strings.Cut(rest, "__"); ok {
+			if s == hubServerName {
+				if s2, n2, ok := strings.Cut(n, "__"); ok {
+					return s2, n2, nil
+				}
+			}
 			return s, n, nil
 		}
 	}
@@ -110,12 +117,28 @@ func (c *Chat) taintDelivery(ctx context.Context, g *turnGate, src string) {
 	_ = c.Mail.Taint(context.WithoutCancel(ctx), g.delivery.ID, src)
 }
 
+// stepClass is the gate class of a step's tool; a hub tool uses its discovered read_only over the name rules.
+func (g *turnGate) stepClass(t model.AgentTool, server, name string, input map[string]any) gate.Class {
+	if hubName, ok := strings.CutPrefix(t.Name, "mcp__"+hubServerName+"__"); ok && g.hubRO != nil {
+		if hub.IsSkillTool(hubName) {
+			return gate.ClassRead
+		}
+		if ro, found := g.hubRO[hubName]; found {
+			if ro {
+				return gate.ClassOutsideRead
+			}
+			return gate.ClassOutsideWrite
+		}
+	}
+	return gate.Classify(server, name, input)
+}
+
 // observeStep classes each tool of a step, taints the turn on outside reads and marks the delivery acted on changes.
 func (c *Chat) observeStep(ctx context.Context, g *turnGate, tools []model.AgentTool) []string {
 	classes := make([]string, len(tools))
 	for i, t := range tools {
 		server, name, input := stepCall(t)
-		cl := gate.Classify(server, name, input)
+		cl := g.stepClass(t, server, name, input)
 		classes[i] = string(cl)
 		if cl == gate.ClassOutsideRead || unknownKind(t) {
 			src := "web: " + strings.TrimSpace(t.Target+" "+t.Name)
@@ -133,7 +156,11 @@ func (c *Chat) observeStep(ctx context.Context, g *turnGate, tools []model.Agent
 
 // gatedPermission decides a writing call for an agent: allow on its own, or hold it for the user with an approval card.
 func (c *Chat) gatedPermission(hctx, turn context.Context, gone <-chan struct{}, chatID string, g *turnGate, p model.PermissionRequest, announced func(), emit func(ChatEvent)) bool {
-	class := gate.Classify(p.Server, p.Tool, p.Input)
+	return c.gateCall(hctx, turn, gone, chatID, g, p, gate.Classify(p.Server, p.Tool, p.Input), announced, emit)
+}
+
+// gateCall is gatedPermission for a call whose class the caller already knows.
+func (c *Chat) gateCall(hctx, turn context.Context, gone <-chan struct{}, chatID string, g *turnGate, p model.PermissionRequest, class gate.Class, announced func(), emit func(ChatEvent)) bool {
 	decision, reason := gate.Decide(gate.Level(g.persona.Permission), class, g.snapshot())
 	if g.userAsk[mcpToolName(p.Server, p.Tool)] {
 		decision, reason = gate.Hold, "set to ask in your tool settings"

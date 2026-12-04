@@ -41,6 +41,8 @@ type MCPTool struct {
 	Enabled     bool   `json:"enabled"`
 	Size        int    `json:"size"`
 	Unusable    bool   `json:"unusable"`
+	// InputSchema is kept for the hub's tools/list and left out of API views.
+	InputSchema json.RawMessage `json:"input_schema,omitempty"`
 	// UnusableReason says why Unusable is set.
 	UnusableReason string `json:"unusable_reason,omitempty"`
 }

@@ -54,7 +54,7 @@ func ListMCPTools(ctx context.Context, s model.MCPServer) ([]model.MCPTool, erro
 			return nil, fmt.Errorf("mcp: tools/list returned %q: %w", truncate(string(raw), 100), err)
 		}
 		for _, x := range res.Tools {
-			tools = append(tools, model.MCPTool{Name: x.Name, Description: x.Description, ReadOnly: x.Annotations.ReadOnlyHint,
+			tools = append(tools, model.MCPTool{Name: x.Name, Description: x.Description, ReadOnly: x.Annotations.ReadOnlyHint, InputSchema: x.InputSchema,
 				Size: len(x.Name) + len(x.Description) + len(x.InputSchema)})
 		}
 		if res.NextCursor == "" {

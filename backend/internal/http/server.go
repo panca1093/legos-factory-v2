@@ -12,6 +12,7 @@ import (
 	"github.com/labstack/echo/v4"
 	echomw "github.com/labstack/echo/v4/middleware"
 
+	"legos-factory/backend/internal/hub"
 	"legos-factory/backend/internal/model"
 	"legos-factory/backend/internal/store"
 	"legos-factory/backend/internal/usecase"
@@ -47,7 +48,9 @@ type Server struct {
 	Usage        *usecase.UsageTracker
 	Agents       *usecase.Agents
 	Personas     *usecase.Personas
+	Skills       *usecase.Skills
 	WS           *usecase.WorkspaceSettings
+	Hub          *hub.Hub
 	Models       func(ctx echo.Context) ([]model.ModelInfo, error)
 	log          *slog.Logger
 }
@@ -212,6 +215,7 @@ func (s *Server) routes() {
 	e.POST("/api/v1/auth/logout", s.handleLogout)
 	e.GET("/api/v1/auth/oidc/start", s.handleOIDCStart)
 	e.GET("/auth/oidc/callback", s.handleOIDCCallback)
+	e.POST("/api/v1/hub/mcp", s.handleHubMCP)
 
 	api := e.Group("/api/v1")
 	api.Use(s.requireAuth)
@@ -307,6 +311,14 @@ func (s *Server) routes() {
 	api.GET("/chats/:id/related-knowledge", s.handleChatRelatedKnowledge)
 	api.GET("/chat/models", s.handleChatModels)
 
+	api.GET("/skills", s.handleListSkills)
+	api.POST("/skills/:id/install", s.requireRole(model.RoleEngineer, s.handleInstallSkill))
+	api.POST("/skills/:id/uninstall", s.requireRole(model.RoleEngineer, s.handleUninstallSkill))
+	api.GET("/skill-sources", s.handleListSkillSources)
+	api.POST("/skill-sources", s.requireRole(model.RoleEngineer, s.handleAddSkillSource))
+	api.POST("/skill-sources/:id/sync", s.requireRole(model.RoleEngineer, s.handleSyncSkillSource))
+	api.DELETE("/skill-sources/:id", s.requireRole(model.RoleEngineer, s.handleDeleteSkillSource))
+	api.POST("/skill-sources/:id/plugins/:plugin/install", s.requireRole(model.RoleEngineer, s.handleInstallSkillPlugin))
 	api.GET("/personas", s.handleListPersonas)
 	api.POST("/personas", s.requireRole(model.RoleEngineer, s.handleCreatePersona))
 	api.GET("/personas/templates", s.handlePersonaTemplates)
