@@ -421,6 +421,26 @@ func (c *Chat) Stop(ctx context.Context, u *model.User, id string) error {
 	return nil
 }
 
+// StopAll cancels every active turn so shutdown does not wait on running agents.
+func (c *Chat) StopAll(ctx context.Context) {
+	c.mu.Lock()
+	turns := make([]*activeTurn, 0, len(c.active))
+	for _, at := range c.active {
+		at.stopped = true
+		turns = append(turns, at)
+	}
+	c.mu.Unlock()
+	for _, at := range turns {
+		at.cancel()
+		c.mu.Lock()
+		h, sesID := at.h, at.sesID
+		c.mu.Unlock()
+		if h != nil && sesID != "" {
+			_ = h.Cancel(ctx, sesID)
+		}
+	}
+}
+
 func (c *Chat) setActiveTurn(id string, at *activeTurn) {
 	c.mu.Lock()
 	if c.active == nil {
@@ -857,12 +877,23 @@ func (c *Chat) Send(ctx context.Context, u *model.User, id string, in ChatSend, 
 	var mu sync.Mutex
 	finished := false
 	var streamed strings.Builder
+	var steps []model.ChatStep
 	send := func(ev ChatEvent) {
 		mu.Lock()
 		defer mu.Unlock()
-		if !finished {
-			emit(ev)
+		if finished {
+			return
 		}
+		if ev.Kind == "step" {
+			for i, t := range ev.Tools {
+				st := model.ChatStep{Name: t.Name, Target: t.Target, Failed: t.Failed}
+				if i < len(ev.Classes) {
+					st.Class = ev.Classes[i]
+				}
+				steps = append(steps, st)
+			}
+		}
+		emit(ev)
 	}
 	finish := func(ev ChatEvent) {
 		mu.Lock()
@@ -874,6 +905,11 @@ func (c *Chat) Send(ctx context.Context, u *model.User, id string, in ChatSend, 
 		mu.Lock()
 		defer mu.Unlock()
 		return streamed.String()
+	}
+	collectedSteps := func() []model.ChatStep {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(steps)
 	}
 	send(ChatEvent{Kind: "user_message", Message: um})
 	personaID := ""
@@ -941,7 +977,7 @@ func (c *Chat) Send(ctx context.Context, u *model.User, id string, in ChatSend, 
 			send(ChatEvent{Kind: "title", Text: t})
 		}
 	}
-	am := &model.ChatMessage{ChatID: id, Role: "assistant", PersonaID: personaID, Attachments: []model.ChatAttachment{}, CreatedAt: time.Now()}
+	am := &model.ChatMessage{ChatID: id, Role: "assistant", PersonaID: personaID, Attachments: []model.ChatAttachment{}, Steps: collectedSteps(), CreatedAt: time.Now()}
 	am.Usage = info.usage(c.resolve(bg, tch), res)
 	if acctFn != nil {
 		_, id := SplitModelRef(am.Usage.Model)

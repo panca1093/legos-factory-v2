@@ -122,7 +122,12 @@ func (d *Desktop) Done() <-chan error { return d.done }
 
 func (d *Desktop) Close() error {
 	d.cancel()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	if chat := d.application.Server.Chat; chat != nil {
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		chat.StopAll(stopCtx)
+		stopCancel()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	err := d.server.Shutdown(ctx)
 	if err != nil {
@@ -130,12 +135,14 @@ func (d *Desktop) Close() error {
 	}
 	d.application.Sched.Stop()
 	if checks := d.application.Server.Checks; checks != nil {
+		waitCtx, waitCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer waitCancel()
 		done := make(chan struct{})
 		go func() { checks.Wait(); close(done) }()
 		select {
 		case <-done:
-		case <-ctx.Done():
-			err = errors.Join(err, ctx.Err())
+		case <-waitCtx.Done():
+			err = errors.Join(err, waitCtx.Err())
 		}
 	}
 	return errors.Join(err, d.application.DBCloser())

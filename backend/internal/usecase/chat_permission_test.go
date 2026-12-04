@@ -456,3 +456,41 @@ func TestChatStopSettlesWaitingApproval(t *testing.T) {
 		t.Fatalf("chat must not stay busy: %v", err)
 	}
 }
+
+func TestChatStopAllAndPersistedSteps(t *testing.T) {
+	h := &blockingChatHarness{started: make(chan struct{}), unblock: make(chan struct{}), partial: "working"}
+	r := newChatRig(t, h)
+	ctx := context.Background()
+	ch, err := r.chat.Create(ctx, r.ana, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- r.chat.Send(ctx, r.ana, ch.ID, ChatSend{Content: "go"}, func(ChatEvent) {})
+	}()
+	<-h.started
+	r.chat.StopAll(ctx)
+	if err := <-done; err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	if !h.wasCancelled() {
+		t.Fatal("StopAll must cancel active harness")
+	}
+	m := &model.ChatMessage{
+		ChatID: ch.ID, Role: "assistant", Content: "done",
+		Steps:     []model.ChatStep{{Name: "read", Target: "README.md", Class: "read"}},
+		CreatedAt: time.Now(),
+	}
+	if err := r.chat.Store.AddMessage(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	msgs, err := r.chat.Messages(ctx, r.ana, ch.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := msgs[len(msgs)-1].Steps
+	if len(got) != 1 || got[0].Name != "read" || got[0].Target != "README.md" || got[0].Class != "read" {
+		t.Fatalf("persisted steps: %+v", got)
+	}
+}
