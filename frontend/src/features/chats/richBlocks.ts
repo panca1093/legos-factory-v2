@@ -1,4 +1,4 @@
-// Enhances rendered markdown in place: mermaid code blocks become diagrams, table columns can be dragged wider.
+// Enhances rendered markdown in place: mermaid, Graphviz and SVG code blocks become drawings, table columns can be dragged wider.
 
 let seq = 0;
 let loader: Promise<typeof import("mermaid").default> | undefined;
@@ -49,6 +49,33 @@ function fitViewBox(svg: SVGSVGElement | null) {
   svg.style.maxWidth = `${b.width + 16}px`;
 }
 
+let gvLoader: Promise<{ dot: (src: string) => string }> | undefined;
+const graphviz = () =>
+  (gvLoader ??= import("@hpcc-js/wasm-graphviz").then((m) =>
+    m.Graphviz.load(),
+  ));
+
+// SVG from an agent is untrusted: keep shapes and text, drop scripts, event handlers and foreign content.
+async function cleanSvg(src: string) {
+  const { default: purify } = await import("dompurify");
+  const out = purify.sanitize(src, {
+    USE_PROFILES: { svg: true, svgFilters: true },
+  });
+  if (!out.trim().startsWith("<svg")) throw new Error("not an <svg> document");
+  return out;
+}
+
+const drawers: Record<
+  string,
+  (src: string, view: HTMLElement) => Promise<string>
+> = {
+  mermaid: async (src, view) =>
+    (await (await mermaid()).render(`md-mermaid-${++seq}`, src, view)).svg,
+  dot: async (src) => cleanSvg((await graphviz()).dot(src)),
+  svg: cleanSvg,
+};
+drawers.graphviz = drawers.dot;
+
 function button(label: string, onClick: () => void) {
   const b = document.createElement("button");
   b.type = "button";
@@ -57,7 +84,7 @@ function button(label: string, onClick: () => void) {
   return b;
 }
 
-async function renderDiagram(pre: HTMLElement) {
+async function renderDiagram(pre: HTMLElement, lang: string) {
   const src = pre.textContent ?? "";
   const box = document.createElement("div");
   box.className = "md-diagram";
@@ -69,11 +96,8 @@ async function renderDiagram(pre: HTMLElement) {
   box.append(bar, view, pre);
   pre.hidden = true;
   try {
-    const { svg } = await (
-      await mermaid()
-    ).render(`md-mermaid-${++seq}`, src, view);
-    view.innerHTML = svg;
-    fitViewBox(view.querySelector("svg"));
+    view.innerHTML = await drawers[lang](src, view);
+    if (lang === "mermaid") fitViewBox(view.querySelector("svg"));
   } catch (e) {
     view.remove();
     pre.hidden = false;
@@ -128,9 +152,11 @@ function resizableColumns(table: HTMLTableElement) {
 
 export function enhance(root: HTMLElement | undefined) {
   if (!root) return;
-  root
-    .querySelectorAll<HTMLElement>('pre[data-lang="mermaid"]')
-    .forEach((pre) => void renderDiagram(pre));
+  root.querySelectorAll<HTMLElement>("pre[data-lang]").forEach((pre) => {
+    const lang = pre.dataset.lang!.toLowerCase();
+    if (drawers[lang] && !pre.closest(".md-diagram"))
+      void renderDiagram(pre, lang);
+  });
   root
     .querySelectorAll<HTMLTableElement>("table:not([data-enhanced])")
     .forEach((t) => {

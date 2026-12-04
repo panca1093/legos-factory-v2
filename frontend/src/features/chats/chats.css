@@ -1410,3 +1410,6 @@
 .md-col-grip:hover {
   background: color-mix(in srgb, var(--accent) 35%, transparent);
 }
+.md-diagram-view svg text {
+  font-family: var(--font-sans);
+}

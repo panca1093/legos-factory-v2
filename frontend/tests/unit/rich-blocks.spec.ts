@@ -8,6 +8,14 @@ const render = vi.fn(async (_id: string, src: string) => {
   return { svg: "<svg data-test='drawn'></svg>" };
 });
 vi.mock("mermaid", () => ({ default: { initialize: vi.fn(), render } }));
+vi.mock("@hpcc-js/wasm-graphviz", () => ({
+  Graphviz: {
+    load: async () => ({
+      dot: (src: string) =>
+        `<svg data-test="dot"><text>${src.length}</text></svg>`,
+    }),
+  },
+}));
 
 const host = (md: string) => {
   const el = document.createElement("div");
@@ -29,6 +37,27 @@ describe("rich blocks", () => {
       "Diagram could not be drawn: Parse error on line 1",
     );
     expect((bad.querySelector("pre") as HTMLElement).hidden).toBe(false);
+  });
+
+  it("draws Graphviz and strips scripts and handlers from agent SVG", async () => {
+    const el = host(
+      '```dot\ndigraph { a -> b }\n```\n```svg\n<svg onload="alert(1)"><script>alert(2)</script><circle r="4"/></svg>\n```\n```svg\nnot svg\n```',
+    );
+    enhance(el);
+    enhance(el);
+    await vi.waitFor(() =>
+      expect(
+        el.querySelectorAll(".md-diagram svg, .md-diagram-err"),
+      ).toHaveLength(3),
+    );
+    const [dot, svg, bad] = el.querySelectorAll(".md-diagram");
+    expect(el.querySelectorAll(".md-diagram")).toHaveLength(3);
+    expect(dot.querySelector("[data-test=dot]")).not.toBeNull();
+    const drawn = svg.querySelector(".md-diagram-view")!.innerHTML;
+    expect(drawn).toContain("<circle");
+    expect(drawn).not.toContain("script");
+    expect(drawn).not.toContain("onload");
+    expect(bad.querySelector(".md-diagram-err")).not.toBeNull();
   });
 
   it("adds a resize grip to every column but the last, once", () => {
