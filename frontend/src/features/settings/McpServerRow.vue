@@ -188,11 +188,8 @@ function toggleAgent(p: Persona) {
     next = others;
   } else next = withoutServer(p.mcp_allow);
   if (!next.length) {
-    if (!others.length) {
-      error.value = `${p.name} would be left with no servers, which means every server.`;
-      return;
-    }
-    next = others;
+    error.value = `${p.name} would be left with no servers picked, which means every server. Pick another server for ${p.name} first.`;
+    return;
   }
   void run(() => personas.update(p.id, { mcp_allow: next }), false);
 }

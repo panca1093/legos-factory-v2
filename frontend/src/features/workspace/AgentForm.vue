@@ -71,8 +71,23 @@ const missingSkills = computed(() =>
       )
     : [],
 );
+const partialServer = (name: string) =>
+  !allowed.value.includes(name) &&
+  allowed.value.some((n) => n.startsWith(`mcp__${name}__`));
 function toggleServer(name: string) {
-  form.mcp_allow = toggleName(allowed.value, name);
+  const rest = allowed.value.filter(
+    (n) => n !== name && !n.startsWith(`mcp__${name}__`),
+  );
+  if (allowed.value.includes(name)) form.mcp_allow = rest;
+  else if (partialServer(name)) {
+    if (
+      !window.confirm(
+        `This agent can use only some ${name} tools. Allow the whole server?`,
+      )
+    )
+      return;
+    form.mcp_allow = [...rest, name];
+  } else form.mcp_allow = toggleName(allowed.value, name);
 }
 function submit() {
   if (valid.value) emit("submit", { ...form, name: form.name.trim() });
@@ -191,10 +206,13 @@ onMounted(() => {
               type="button"
               class="lg-chipbtn"
               :class="{ on: allowed.includes(s.name) }"
-              :aria-pressed="allowed.includes(s.name)"
+              :aria-pressed="
+                partialServer(s.name) ? 'mixed' : allowed.includes(s.name)
+              "
               @click="toggleServer(s.name)"
             >
-              {{ s.name }}
+              {{ s.name
+              }}<template v-if="partialServer(s.name)"> (some tools)</template>
             </button>
             <span v-if="!servers.length" class="lg-hint"
               >No MCP servers connected.</span

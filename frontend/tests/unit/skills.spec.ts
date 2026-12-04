@@ -499,11 +499,12 @@ describe("MCP agents allowed", () => {
     });
   });
 
-  it("falls back to the other servers when removing leaves nothing", async () => {
+  it("refuses to remove an agent's last server instead of widening it", async () => {
     const { w, patches } = setup([persona("p1", { mcp_allow: ["github"] })]);
     await w.find('[data-test="mcp-agent-p1"]').trigger("click");
     await flushPromises();
-    expect(patches()[0]!.body).toEqual({ mcp_allow: ["jira"] });
+    expect(patches()).toHaveLength(0);
+    expect(w.text()).toContain("Pick another server for");
   });
 
   it("disables an agent's chip while its patch runs", async () => {
