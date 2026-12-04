@@ -25,6 +25,7 @@ export const usePersonas = defineStore("personas", {
     personas: [] as Persona[],
     templates: [] as Template[],
     harnesses: [] as Harness[],
+    pending: {} as Record<string, boolean>,
     loaded: false,
     failed: false,
     harnessError: "",
@@ -81,13 +82,18 @@ export const usePersonas = defineStore("personas", {
       id: string,
       patch: Partial<PersonaDraft> & { greeting_rank?: number },
     ) {
-      const res = await api.patch<{ persona: Persona } | Persona>(
-        `/api/v1/personas/${encodeURIComponent(id)}`,
-        patch,
-      );
-      const p = norm("persona" in res ? res.persona : res);
-      this.personas = this.personas.map((x) => (x.id === id ? p : x));
-      return p;
+      this.pending[id] = true;
+      try {
+        const res = await api.patch<{ persona: Persona } | Persona>(
+          `/api/v1/personas/${encodeURIComponent(id)}`,
+          patch,
+        );
+        const p = norm("persona" in res ? res.persona : res);
+        this.personas = this.personas.map((x) => (x.id === id ? p : x));
+        return p;
+      } finally {
+        this.pending[id] = false;
+      }
     },
     async remove(id: string) {
       await api.del(`/api/v1/personas/${encodeURIComponent(id)}`);

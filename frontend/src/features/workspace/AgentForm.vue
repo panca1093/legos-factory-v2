@@ -3,9 +3,10 @@ import { computed, onMounted, reactive, ref, watch } from "vue";
 import Button from "../../components/ui/Button.vue";
 import { useChats } from "../../stores/chats";
 import { unwrap, usePersonas } from "../../stores/personas";
+import { useSkills } from "../../stores/skills";
 import { api, type McpServer } from "../../types/api";
 import type { PermissionLevel, PersonaDraft } from "../../types/workspace";
-import { permissionLabel } from "./workspace";
+import { permissionLabel, toggleName } from "./workspace";
 
 const props = defineProps<{
   initial: PersonaDraft;
@@ -16,9 +17,11 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ submit: [draft: PersonaDraft] }>();
 const personas = usePersonas(),
-  chats = useChats();
+  chats = useChats(),
+  skills = useSkills();
 const form = reactive<PersonaDraft>({ ...props.initial });
 const servers = ref<McpServer[]>([]);
+const accessError = ref("");
 const levels = Object.keys(permissionLabel) as PermissionLevel[];
 
 const touched = ref(
@@ -61,16 +64,45 @@ const valid = computed(
     !!form.harness,
 );
 const allowed = computed(() => form.mcp_allow ?? []);
+const chosenSkills = computed(() => form.skills ?? []);
+const missingSkills = computed(() =>
+  skills.loaded
+    ? chosenSkills.value.filter(
+        (n) => !skills.installed.some((k) => k.name === n),
+      )
+    : [],
+);
+const partialServer = (name: string) =>
+  !allowed.value.includes(name) &&
+  allowed.value.some((n) => n.startsWith(`mcp__${name}__`));
 function toggleServer(name: string) {
-  form.mcp_allow = allowed.value.includes(name)
-    ? allowed.value.filter((n) => n !== name)
-    : [...allowed.value, name];
+  accessError.value = "";
+  const rest = allowed.value.filter(
+    (n) => n !== name && !n.startsWith(`mcp__${name}__`),
+  );
+  if (allowed.value.includes(name)) {
+    if (!rest.length) {
+      accessError.value =
+        "An empty selection grants access to every server. Pick another server first.";
+      return;
+    }
+    form.mcp_allow = rest;
+  } else if (partialServer(name)) {
+    if (
+      !window.confirm(
+        `This agent can use only some ${name} tools. Allow the whole server?`,
+      )
+    )
+      return;
+    form.mcp_allow = [...rest, name];
+  } else form.mcp_allow = toggleName(allowed.value, name);
 }
 function submit() {
   if (valid.value) emit("submit", { ...form, name: form.name.trim() });
 }
 onMounted(() => {
   void chats.loadModels().catch(() => undefined);
+  if (!skills.loaded) void skills.load().catch(() => undefined);
   api
     .get<unknown>("/api/v1/mcp-servers")
     .then((r) => (servers.value = unwrap<McpServer>(r, "servers")))
@@ -167,11 +199,13 @@ onMounted(() => {
       <summary>Advanced</summary>
       <div style="display: grid; gap: 12px; margin-top: 12px">
         <div>
-          <span class="lg-hint" style="font-weight: 600"
+          <span id="agent-mcp-label" class="lg-hint" style="font-weight: 600"
             >MCP servers this agent may use</span
           >
           <div
             class="lg-chips"
+            role="group"
+            aria-labelledby="agent-mcp-label"
             style="justify-content: flex-start; margin-top: 6px"
           >
             <button
@@ -180,19 +214,68 @@ onMounted(() => {
               type="button"
               class="lg-chipbtn"
               :class="{ on: allowed.includes(s.name) }"
-              :aria-pressed="allowed.includes(s.name)"
+              :aria-pressed="
+                partialServer(s.name) ? 'mixed' : allowed.includes(s.name)
+              "
               @click="toggleServer(s.name)"
             >
-              {{ s.name }}
+              {{ s.name
+              }}<template v-if="partialServer(s.name)"> (some tools)</template>
             </button>
             <span v-if="!servers.length" class="lg-hint"
               >No MCP servers connected.</span
             >
           </div>
+          <p v-if="servers.length" class="lg-hint">
+            {{
+              allowed.length
+                ? "Only the selected servers."
+                : "None selected: this agent can use every server."
+            }}
+          </p>
+          <p v-if="accessError" class="form-error" role="alert">
+            {{ accessError }}
+          </p>
         </div>
         <div>
-          <span class="lg-hint" style="font-weight: 600">Skills</span>
-          <p class="lg-hint">None yet. Skills arrive in a later release.</p>
+          <span id="agent-skills-label" class="lg-hint" style="font-weight: 600"
+            >Skills</span
+          >
+          <div
+            class="lg-chips"
+            role="group"
+            aria-labelledby="agent-skills-label"
+            style="justify-content: flex-start; margin-top: 6px"
+          >
+            <button
+              v-for="k in skills.installed"
+              :key="k.id"
+              type="button"
+              class="lg-chipbtn"
+              :class="{ on: chosenSkills.includes(k.name) }"
+              :aria-pressed="chosenSkills.includes(k.name)"
+              :title="k.description"
+              @click="form.skills = toggleName(chosenSkills, k.name)"
+            >
+              {{ k.name }}
+            </button>
+            <button
+              v-for="n in missingSkills"
+              :key="`missing-${n}`"
+              type="button"
+              class="lg-chipbtn on"
+              aria-pressed="true"
+              title="Not installed. Click to remove."
+              @click="form.skills = toggleName(chosenSkills, n)"
+            >
+              {{ n }} (missing)
+            </button>
+            <span
+              v-if="!skills.installed.length && !missingSkills.length"
+              class="lg-hint"
+              >No skills installed. Add some in Factory settings.</span
+            >
+          </div>
         </div>
       </div>
     </details>

@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useFactory } from "../../stores/factory";
+import { usePersonas } from "../../stores/personas";
 import { useSession } from "../../stores/session";
 import { api, type McpServer } from "../../types/api";
 import McpAddForm from "./McpAddForm.vue";
@@ -11,6 +12,7 @@ import ReviewIdentities from "./ReviewIdentities.vue";
 
 defineProps<{ credentialsConfigured: boolean }>();
 const factory = useFactory(),
+  personas = usePersonas(),
   session = useSession(),
   route = useRoute(),
   router = useRouter();
@@ -51,6 +53,7 @@ onMounted(async () => {
     void router.replace({ query: {}, hash: "#connections" });
   }
   void loadServers();
+  if (!personas.loaded) void personas.load();
   try {
     await factory.refreshConnections();
   } catch (e) {
@@ -125,6 +128,10 @@ async function mcpAdded() {
         MCP servers
         <span class="count">Extra tools for agents, admin only</span>
       </h3>
+      <p class="help">
+        Agents reach these through Legos. Every write asks according to the
+        agent's permission level.
+      </p>
       <McpAddForm
         v-if="addingMcp"
         @added="mcpAdded"
@@ -137,6 +144,7 @@ async function mcpAdded() {
           :key="s.id"
           :server="s"
           :can-manage="session.isAdmin"
+          :server-names="servers.map((x) => x.name)"
           @changed="loadServers"
         />
         <p v-if="!servers.length && !addingMcp" class="help">None yet.</p>

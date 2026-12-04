@@ -3,10 +3,17 @@ import { toneOf } from "./tone";
 import { computed, reactive, ref } from "vue";
 import { MoreHorizontal } from "lucide-vue-next";
 import Popover from "../../components/ui/Popover.vue";
+import { usePersonas } from "../../stores/personas";
 import { api, MCP_ROLES, type McpServer } from "../../types/api";
+import type { Persona } from "../../types/workspace";
 
-const props = defineProps<{ server: McpServer; canManage: boolean }>();
+const props = defineProps<{
+  server: McpServer;
+  canManage: boolean;
+  serverNames?: string[];
+}>();
 const emit = defineEmits<{ changed: [] }>();
+const personas = usePersonas();
 
 const open = ref(false),
   editing = ref(false),
@@ -31,12 +38,12 @@ const target = computed(() =>
     : [props.server.command, ...(props.server.args ?? [])].join(" "),
 );
 
-async function run(action: () => Promise<unknown>) {
+async function run(action: () => Promise<unknown>, notify = true) {
   busy.value = true;
   error.value = "";
   try {
     await action();
-    emit("changed");
+    if (notify) emit("changed");
     return true;
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e);
@@ -135,6 +142,56 @@ async function saveEdit() {
   }
   await run(() => api.patch(base.value, patch));
   if (!error.value) editing.value = false;
+}
+type Access = "all" | "on" | "partial" | "off";
+const toolPrefix = computed(() => `mcp__${props.server.name}__`);
+const accessOf = (p: Persona): Access =>
+  !p.mcp_allow.length
+    ? "all"
+    : p.mcp_allow.includes(props.server.name)
+      ? "on"
+      : p.mcp_allow.some((n) => n.startsWith(toolPrefix.value))
+        ? "partial"
+        : "off";
+const accessLabel: Record<Access, string> = {
+  all: "all servers",
+  on: "all its tools",
+  partial: "some tools",
+  off: "off",
+};
+const withoutServer = (list: string[]) =>
+  list.filter(
+    (n) => n !== props.server.name && !n.startsWith(toolPrefix.value),
+  );
+function toggleAgent(p: Persona) {
+  const state = accessOf(p);
+  const others = (props.serverNames ?? []).filter(
+    (n) => n !== props.server.name,
+  );
+  let next: string[];
+  if (state === "off") next = [...p.mcp_allow, props.server.name];
+  else if (state === "partial") {
+    if (
+      !window.confirm(
+        `${p.name} can use only some ${props.server.name} tools. Allow the whole server?`,
+      )
+    )
+      return;
+    next = [...withoutServer(p.mcp_allow), props.server.name];
+  } else if (state === "all") {
+    if (
+      !window.confirm(
+        `${p.name} can use every server now. Allow all except ${props.server.name}?`,
+      )
+    )
+      return;
+    next = others;
+  } else next = withoutServer(p.mcp_allow);
+  if (!next.length) {
+    error.value = `${p.name} would be left with no servers picked, which means every server. Pick another server for ${p.name} first.`;
+    return;
+  }
+  void run(() => personas.update(p.id, { mcp_allow: next }), false);
 }
 const toolKind = (t: McpServer["tools"][number]) =>
   t.unusable ? "Unusable" : t.read_only ? "Read-only" : "Writing";
@@ -246,6 +303,40 @@ function whyLocked(t: McpServer["tools"][number]) {
       <button v-else class="btn small" @click="open = !open">
         {{ open ? "Hide tools" : "Tools and roles" }}
       </button>
+    </div>
+
+    <div v-if="personas.personas.length" style="flex-basis: 100%">
+      <span :id="`mcp-agents-${server.id}`" class="form-label"
+        >Agents allowed</span
+      >
+      <div
+        class="lg-chips"
+        role="group"
+        :aria-labelledby="`mcp-agents-${server.id}`"
+        style="justify-content: flex-start; margin-top: 6px"
+      >
+        <button
+          v-for="p in personas.personas"
+          :key="p.id"
+          type="button"
+          class="lg-chipbtn"
+          :class="{ on: accessOf(p) === 'on' || accessOf(p) === 'all' }"
+          :aria-pressed="
+            accessOf(p) === 'partial'
+              ? 'mixed'
+              : accessOf(p) === 'on' || accessOf(p) === 'all'
+          "
+          :disabled="!canManage || busy || personas.pending[p.id]"
+          :data-test="`mcp-agent-${p.name}`"
+          :data-access="accessOf(p)"
+          :title="accessLabel[accessOf(p)]"
+          @click="toggleAgent(p)"
+        >
+          {{ p.name
+          }}<template v-if="accessOf(p) === 'partial'"> (some tools)</template>
+        </button>
+      </div>
+      <p class="help">Agents with no servers picked can use all of them.</p>
     </div>
 
     <form
