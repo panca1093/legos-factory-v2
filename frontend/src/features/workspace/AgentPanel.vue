@@ -5,11 +5,11 @@ import { ApiError, api } from "../../types/api";
 import { unwrap, usePersonas } from "../../stores/personas";
 import type { Delivery, Persona } from "../../types/workspace";
 import {
-  harnessName,
   initial,
   modelLabel,
   permissionLabel,
   personaColor,
+  runsOn,
   soulSummary,
 } from "./workspace";
 
@@ -72,6 +72,7 @@ async function retry(d: Delivery) {
   }
 }
 watch(() => `${props.chatId}|${props.refreshKey}`, load, { immediate: true });
+if (!all.harnesses.length) void all.loadHarnesses();
 </script>
 <template>
   <aside class="lg-inspector" aria-label="Agent panel">
@@ -102,7 +103,7 @@ watch(() => `${props.chatId}|${props.refreshKey}`, load, { immediate: true });
       </p>
       <dl class="lg-kv">
         <dt>Runs on</dt>
-        <dd>{{ harnessName[p.harness] ?? p.harness }}</dd>
+        <dd>{{ runsOn(p, all.harnesses) }}</dd>
         <dt>Model</dt>
         <dd>{{ p.model ? modelLabel(p.model) : "Default" }}</dd>
         <dt>Access</dt>

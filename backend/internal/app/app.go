@@ -417,7 +417,7 @@ func Build(cfg *model.Config, log *slog.Logger) (_ *App, err error) {
 	srv.Skills, srv.Chat.Skills, personas.SkillNames = skillsCatalog, skillsCatalog, skillsCatalog
 	srv.Hub.Skills = usecase.HubSkills{S: skillsCatalog}
 	if acpMode {
-		srv.Chat.PersonaRunner = func(ctx context.Context, userID, id string) (usecase.Harness, []string, []string, error) {
+		srv.Chat.PersonaRunner = func(ctx context.Context, userID, id, account string) (usecase.Harness, []string, []string, error) {
 			if err := agents.Ready(ctx, id); err != nil {
 				return nil, nil, nil, err
 			}
@@ -425,11 +425,12 @@ func Build(cfg *model.Config, log *slog.Logger) (_ *App, err error) {
 			if err != nil {
 				return nil, nil, nil, fmt.Errorf("%w: %v", model.ErrPermanent, err)
 			}
-			env, args, err := agents.RunEnv(ctx, id, userID, model.AgentChat)
+			env, args, _, err := agents.PersonaEnv(ctx, id, userID, account)
 			return h, env, args, err
 		}
-		srv.Chat.PersonaAccount = func(ctx context.Context, userID, id string) usecase.RunAccount {
-			return agents.RunAccount(ctx, id, userID, model.AgentChat)
+		srv.Chat.PersonaAccount = func(ctx context.Context, userID, id, account string) usecase.RunAccount {
+			_, _, acct, _ := agents.PersonaEnv(ctx, id, userID, account)
+			return acct
 		}
 	}
 

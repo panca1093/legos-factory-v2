@@ -18,6 +18,7 @@ defineProps<{
   editable: boolean;
   canWrite: boolean;
   credentialsConfigured: boolean;
+  hideRoles?: boolean;
 }>();
 const emit = defineEmits<{ saved: [SettingsPatch] }>();
 
@@ -124,7 +125,7 @@ const copy = (text: string) => void navigator.clipboard?.writeText(text);
       </div>
     </details>
 
-    <h3 class="sub">
+    <h3 v-if="!hideRoles" class="sub">
       Roles
       <Popover v-model:open="help">
         <template #trigger="{ toggle, open }">
@@ -147,6 +148,7 @@ const copy = (text: string) => void navigator.clipboard?.writeText(text);
       </Popover>
     </h3>
     <RolesTable
+      v-if="!hideRoles"
       :settings="settings"
       :agents="agents"
       :editable="editable"

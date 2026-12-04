@@ -108,10 +108,10 @@ type Chat struct {
 		List(ctx context.Context, u *model.User) ([]model.Persona, error)
 		Get(ctx context.Context, u *model.User, id string) (*model.Persona, error)
 	}
-	// PersonaRunner picks the harness and account environment for an agent's harness id; nil keeps the chat role's harness.
-	PersonaRunner func(ctx context.Context, userID, harness string) (h Harness, env, args []string, err error)
-	// PersonaAccount names the account serving a harness, for usage records.
-	PersonaAccount func(ctx context.Context, userID, harness string) RunAccount
+	// PersonaRunner picks the harness and account environment for an agent; nil keeps the chat role's harness.
+	PersonaRunner func(ctx context.Context, userID, harness, account string) (h Harness, env, args []string, err error)
+	// PersonaAccount names the account serving an agent, for usage records.
+	PersonaAccount func(ctx context.Context, userID, harness, account string) RunAccount
 	// HubSessions and HubURL, when both are set, give an agent on a harness that takes HTTP MCP servers one server, the hub, in place of the MCP servers themselves.
 	HubSessions interface {
 		Issue(ctx context.Context, s hub.Session, ttl time.Duration) (string, error)
@@ -919,7 +919,7 @@ func (c *Chat) Send(ctx context.Context, u *model.User, id string, in ChatSend, 
 		send(ChatEvent{Kind: "route", PersonaID: persona.ID, Reason: reason})
 		if c.PersonaAccount != nil {
 			acctFn = func(ctx context.Context, userID string) RunAccount {
-				return c.PersonaAccount(ctx, userID, persona.Harness)
+				return c.PersonaAccount(ctx, userID, persona.Harness, persona.Account)
 			}
 		}
 	}
@@ -1110,7 +1110,7 @@ func (c *Chat) answer(ctx context.Context, gone <-chan struct{}, at *activeTurn,
 		soul, fingerprint = persona.Soul+"\n\n", persona.ID+"\x00"+persona.Harness+"\x00"+persona.Model+"\x00"+persona.Soul
 		if c.PersonaRunner != nil {
 			var err error
-			if h, env, args, err = c.PersonaRunner(ctx, ch.UserID, persona.Harness); err != nil {
+			if h, env, args, err = c.PersonaRunner(ctx, ch.UserID, persona.Harness, persona.Account); err != nil {
 				return model.AgentResult{}, info, err
 			}
 		}

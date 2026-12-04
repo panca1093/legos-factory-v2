@@ -91,6 +91,20 @@ export const harnessName: Record<HarnessId, string> = {
   antigravity: "Antigravity",
 };
 
+// runsOn names the harness, or the pinned API-key account and its harness.
+export function runsOn(
+  p: Pick<Persona, "harness" | "account">,
+  harnesses: { id: string; accounts?: { id: string; label: string }[] }[],
+) {
+  const name = harnessName[p.harness] ?? p.harness;
+  const acct = p.account
+    ? harnesses
+        .find((h) => h.id === p.harness)
+        ?.accounts?.find((a) => a.id === p.account)
+    : undefined;
+  return acct ? `${acct.label} via ${name}` : name;
+}
+
 export const modelLabel = (id: string) => id.split("/").pop() ?? id;
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;

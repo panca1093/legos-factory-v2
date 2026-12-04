@@ -13,13 +13,13 @@ import (
 
 type PersonaRepo struct{ DB *sql.DB }
 
-const personaCols = `id, user_id, name, color, soul, template, harness, model, permission, mcp_allow, skills, greeting_rank, created_at, updated_at`
+const personaCols = `id, user_id, name, color, soul, template, harness, model, account, permission, mcp_allow, skills, greeting_rank, created_at, updated_at`
 
 func scanPersona(scan rowScanner) (*model.Persona, error) {
 	var p model.Persona
 	var allow, skills string
 	var created, updated int64
-	if err := scan(&p.ID, &p.UserID, &p.Name, &p.Color, &p.Soul, &p.Template, &p.Harness, &p.Model, &p.Permission, &allow, &skills, &p.GreetingRank, &created, &updated); err != nil {
+	if err := scan(&p.ID, &p.UserID, &p.Name, &p.Color, &p.Soul, &p.Template, &p.Harness, &p.Model, &p.Account, &p.Permission, &allow, &skills, &p.GreetingRank, &created, &updated); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, model.ErrPersonaNotFound
 		}
@@ -51,8 +51,8 @@ func personaErr(err error) error {
 func (r *PersonaRepo) Create(ctx context.Context, p *model.Persona) error {
 	allow, _ := json.Marshal(nonNil(p.MCPAllow))
 	skills, _ := json.Marshal(nonNil(p.Skills))
-	_, err := r.DB.ExecContext(ctx, `INSERT INTO personas (`+personaCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		p.ID, p.UserID, p.Name, p.Color, p.Soul, p.Template, p.Harness, p.Model, p.Permission, string(allow), string(skills), p.GreetingRank, p.CreatedAt.Unix(), p.UpdatedAt.Unix())
+	_, err := r.DB.ExecContext(ctx, `INSERT INTO personas (`+personaCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		p.ID, p.UserID, p.Name, p.Color, p.Soul, p.Template, p.Harness, p.Model, p.Account, p.Permission, string(allow), string(skills), p.GreetingRank, p.CreatedAt.Unix(), p.UpdatedAt.Unix())
 	return personaErr(err)
 }
 
@@ -81,8 +81,8 @@ func (r *PersonaRepo) List(ctx context.Context, userID string) ([]model.Persona,
 func (r *PersonaRepo) Update(ctx context.Context, p *model.Persona) error {
 	allow, _ := json.Marshal(nonNil(p.MCPAllow))
 	skills, _ := json.Marshal(nonNil(p.Skills))
-	res, err := r.DB.ExecContext(ctx, `UPDATE personas SET name = ?, color = ?, soul = ?, harness = ?, model = ?, permission = ?, mcp_allow = ?, skills = ?, greeting_rank = ?, updated_at = ? WHERE id = ? AND user_id = ?`,
-		p.Name, p.Color, p.Soul, p.Harness, p.Model, p.Permission, string(allow), string(skills), p.GreetingRank, p.UpdatedAt.Unix(), p.ID, p.UserID)
+	res, err := r.DB.ExecContext(ctx, `UPDATE personas SET name = ?, color = ?, soul = ?, harness = ?, model = ?, account = ?, permission = ?, mcp_allow = ?, skills = ?, greeting_rank = ?, updated_at = ? WHERE id = ? AND user_id = ?`,
+		p.Name, p.Color, p.Soul, p.Harness, p.Model, p.Account, p.Permission, string(allow), string(skills), p.GreetingRank, p.UpdatedAt.Unix(), p.ID, p.UserID)
 	if err != nil {
 		return personaErr(err)
 	}

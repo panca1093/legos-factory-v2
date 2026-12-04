@@ -21,6 +21,7 @@ type Persona struct {
 	Template     string    `json:"template"`
 	Harness      string    `json:"harness"`
 	Model        string    `json:"model"`
+	Account      string    `json:"account"`    // agent account id of the harness; "" = the harness's default account
 	Permission   string    `json:"permission"` // full | edits | ask
 	MCPAllow     []string  `json:"mcp_allow"`
 	Skills       []string  `json:"skills"`

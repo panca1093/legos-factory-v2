@@ -10,6 +10,7 @@ export interface Persona {
   template: string;
   harness: HarnessId;
   model: string;
+  account?: string;
   permission: PermissionLevel;
   mcp_allow: string[];
   skills: string[];
@@ -23,7 +24,7 @@ export type PersonaDraft = Pick<
   Persona,
   "name" | "color" | "soul" | "model" | "permission"
 > & { harness: HarnessId | "" } & Partial<
-    Pick<Persona, "template" | "mcp_allow" | "skills">
+    Pick<Persona, "template" | "mcp_allow" | "skills" | "account">
   >;
 
 export type SkillSourceKind =
@@ -86,6 +87,7 @@ export interface Harness {
   state: "signed_in" | "signed_out" | "missing";
   models_known: boolean;
   used_by: string[];
+  accounts?: { id: string; label: string; host: string }[];
 }
 
 export type DeliveryState =

@@ -51,15 +51,14 @@ const READ_ONLY_SHELL = [
 const nav = [
   { group: "Agents", id: "agents", label: "Agents" },
   { group: "Agents", id: "skills", label: "Skills" },
-  { group: "Agents", id: "harnesses", label: "Accounts" },
   { group: "Workspace", id: "integrations", label: "Integrations" },
   { group: "Workspace", id: "memory", label: "Memory" },
   { group: "Workspace", id: "permissions", label: "Permissions" },
 ];
-// MCP OAuth callbacks still land on /settings/mcp, which now lives inside Integrations.
+// Old links: MCP OAuth callbacks land on /settings/mcp (now Integrations), account links on /settings/harnesses (now Agents).
 const page = computed(() => {
   const p = String(route.params.page || "agents");
-  return p === "mcp" ? "integrations" : p;
+  return p === "mcp" ? "integrations" : p === "harnesses" ? "agents" : p;
 });
 const shown = computed(() => {
   const q = query.value.trim().toLowerCase();
@@ -216,12 +215,10 @@ onMounted(async () => {
                 </div>
               </div>
             </div>
-          </template>
-
-          <template v-else-if="page === 'harnesses'">
             <AgentsSection
               v-if="settings"
-              heading="Harnesses and accounts"
+              heading="Accounts"
+              hide-roles
               :settings="settings"
               :editable="session.isAdmin"
               :can-write="session.canWrite"

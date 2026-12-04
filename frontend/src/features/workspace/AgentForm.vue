@@ -50,6 +50,15 @@ watch(
   },
   { immediate: true },
 );
+// One choice carries the harness and, for an API-key account, which account the agent runs on.
+const runsOn = computed({
+  get: () => (form.account ? `${form.harness}|${form.account}` : form.harness),
+  set: (v: string) => {
+    const [h, acct = ""] = v.split("|");
+    form.harness = h as PersonaDraft["harness"];
+    form.account = acct;
+  },
+});
 const models = computed(() =>
   chats.models.filter((m) => m.harness === form.harness),
 );
@@ -134,18 +143,27 @@ onMounted(() => {
       >
     </div>
     <label
-      >Harness
-      <select v-model="form.harness" class="lg-field" required>
-        <option v-for="h in personas.harnesses" :key="h.id" :value="h.id">
-          {{ h.name
-          }}{{
-            h.state === "signed_in"
-              ? ""
-              : h.state === "missing"
-                ? " (not installed)"
-                : " (signed out)"
-          }}
-        </option>
+      >Runs on
+      <select v-model="runsOn" class="lg-field" required>
+        <template v-for="h in personas.harnesses" :key="h.id">
+          <option :value="h.id">
+            {{ h.name
+            }}{{
+              h.state === "signed_in"
+                ? ""
+                : h.state === "missing"
+                  ? " (not installed)"
+                  : " (signed out)"
+            }}
+          </option>
+          <option
+            v-for="a in h.accounts ?? []"
+            :key="a.id"
+            :value="`${h.id}|${a.id}`"
+          >
+            {{ a.label }} · via {{ h.name }} ({{ a.host }})
+          </option>
+        </template>
         <option
           v-if="
             form.harness &&

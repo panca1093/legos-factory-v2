@@ -420,3 +420,34 @@ func guessProvider(base string) string {
 	}
 	return "custom"
 }
+
+// personaAccount is the account an agent pinned; "" falls back to the chat role's account, SystemAccountID is the CLI login.
+func (a *Agents) personaAccount(ctx context.Context, userID, agent, account string) (*model.AgentAccount, error) {
+	switch account {
+	case "":
+		return a.roleAccount(ctx, userID, agent, model.AgentChat)
+	case SystemAccountID:
+		return nil, nil
+	}
+	return a.Store.Get(ctx, userID, agent, account)
+}
+
+// PersonaEnv is the environment and account of an agent that runs on harness agent with its pinned account.
+func (a *Agents) PersonaEnv(ctx context.Context, agent, userID, account string) (env, args []string, acct RunAccount, err error) {
+	spec, ok := AgentByID(agent)
+	if !ok {
+		return nil, nil, RunAccount{}, fmt.Errorf("%w: %q", model.ErrAgentUnknown, agent)
+	}
+	if userID == "" {
+		return nil, nil, RunAccount{}, nil
+	}
+	acc, err := a.personaAccount(ctx, userID, agent, account)
+	if err != nil {
+		return nil, nil, RunAccount{}, err
+	}
+	if env, args, err = a.envFor(spec, acc); err != nil {
+		return nil, nil, RunAccount{}, err
+	}
+	r := roleAPIOf(agent, acc)
+	return env, args, RunAccount{Agent: agent, AccountID: r.AccountID, Host: r.Host, Models: r.Models}, nil
+}

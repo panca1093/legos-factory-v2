@@ -13,12 +13,13 @@ import type { ChatPermissionDecision } from "../../types/api";
 import type { Persona } from "../../types/workspace";
 import { renderMarkdownCached } from "../chats/chatUtils";
 import HeldApproval from "./HeldApproval.vue";
+import { usePersonas } from "../../stores/personas";
 import {
   initial,
   personaColor,
-  harnessName,
   modelLabel,
   pullRequestLink,
+  runsOn,
   stepLabel,
   workSummary,
 } from "./workspace";
@@ -34,6 +35,7 @@ defineEmits<{
   retry: [];
 }>();
 
+const personas = usePersonas();
 const steps = computed(() => props.message.steps ?? []);
 const summary = computed(() => workSummary(steps.value));
 const pr = computed(() => pullRequestLink(props.message.content));
@@ -57,7 +59,7 @@ const waiting = computed(
       <div v-if="persona" class="lg-turn-who">
         <b>{{ persona.name }}</b>
         <span class="lg-hint"
-          >· {{ harnessName[persona.harness] ?? persona.harness
+          >· {{ runsOn(persona, personas.harnesses)
           }}<template v-if="message.usage?.model || persona.model">
             · {{ modelLabel(message.usage?.model || persona.model) }}</template
           ></span
