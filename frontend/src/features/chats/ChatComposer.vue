@@ -20,7 +20,7 @@ import {
 import Button from "../../components/ui/Button.vue";
 import Popover from "../../components/ui/Popover.vue";
 import type { ChatModel } from "../../stores/chats";
-import type { Persona } from "../../types/workspace";
+import type { PermissionLevel, Persona } from "../../types/workspace";
 import {
   initial,
   permissionLabel,
@@ -57,6 +57,9 @@ const emit = defineEmits<{
     payload: { content: string; files: ChatUpload[]; persona_id?: string },
   ];
   stop: [];
+  updatePersona: [
+    payload: { id: string; model?: string; permission?: PermissionLevel },
+  ];
   error: [message: string];
 }>();
 const draft = ref(""),
@@ -65,6 +68,8 @@ const draft = ref(""),
   projectOpen = ref(false),
   plusOpen = ref(false),
   agentOpen = ref(false),
+  agentModelOpen = ref(false),
+  agentPermOpen = ref(false),
   linkOpen = ref(false),
   linkText = ref(""),
   ta = ref<HTMLTextAreaElement>(),
@@ -110,6 +115,13 @@ const picked = computed(
     props.personas?.find((p) => p.id === persona.value) ??
     (props.personas?.length === 1 ? props.personas[0] : undefined),
 );
+const agentModels = computed(() => {
+  const real = props.models.filter((m) => m.id);
+  const h = picked.value?.harness;
+  const scoped = h ? real.filter((m) => !m.harness || m.harness === h) : real;
+  return [{ id: "", name: "Default model" }, ...(scoped.length ? scoped : real)];
+});
+const permLevels: PermissionLevel[] = ["ask", "edits", "full"];
 function addLink() {
   const url = linkText.value.trim();
   if (!url) return;
@@ -478,21 +490,74 @@ defineExpose({
       >
       <div class="ch-end">
         <template v-if="workspace">
-          <span
-            v-if="picked"
-            class="ch-agent-meta"
-            data-test="agent-model"
-            :title="picked.model || 'Default model'"
-            >{{ picked.model || "Default model" }}</span
-          >
-          <span
-            v-if="picked"
-            class="ch-agent-meta ch-agent-perm"
-            data-test="agent-permission"
-            :title="permissionLabel[picked.permission]"
-            ><Shield class="icon" aria-hidden="true" />
-            {{ permissionLabel[picked.permission] }}</span
-          >
+          <Popover v-if="picked" v-model:open="agentModelOpen" up>
+            <template #trigger="{ toggle }">
+              <Button
+                variant="ghost"
+                small
+                class="ch-agent-meta"
+                data-test="agent-model"
+                aria-label="Model"
+                :aria-expanded="agentModelOpen"
+                :disabled="locked"
+                :title="picked.model || 'Default model'"
+                @click="toggle"
+                ><span class="ch-meta-txt">{{
+                  picked.model || "Default model"
+                }}</span
+                ><ChevronDown class="icon" aria-hidden="true"
+              /></Button>
+            </template>
+            <button
+              v-for="m in agentModels"
+              :key="m.id"
+              type="button"
+              :aria-pressed="m.id === picked.model"
+              @click="
+                emit('updatePersona', { id: picked.id, model: m.id });
+                agentModelOpen = false;
+              "
+            >
+              <Check
+                class="icon"
+                :style="{ opacity: m.id === picked.model ? 1 : 0 }"
+              />{{ m.name }}
+            </button>
+          </Popover>
+          <Popover v-if="picked" v-model:open="agentPermOpen" up>
+            <template #trigger="{ toggle }">
+              <Button
+                variant="ghost"
+                small
+                class="ch-agent-meta ch-agent-perm"
+                data-test="agent-permission"
+                aria-label="Access level"
+                :aria-expanded="agentPermOpen"
+                :disabled="locked"
+                :title="permissionLabel[picked.permission]"
+                @click="toggle"
+                ><Shield class="icon" aria-hidden="true" /><span
+                  class="ch-meta-txt"
+                  >{{ permissionLabel[picked.permission] }}</span
+                ><ChevronDown class="icon" aria-hidden="true"
+              /></Button>
+            </template>
+            <button
+              v-for="lvl in permLevels"
+              :key="lvl"
+              type="button"
+              :aria-pressed="lvl === picked.permission"
+              @click="
+                emit('updatePersona', { id: picked.id, permission: lvl });
+                agentPermOpen = false;
+              "
+            >
+              <Check
+                class="icon"
+                :style="{ opacity: lvl === picked.permission ? 1 : 0 }"
+              />{{ permissionLabel[lvl] }}
+            </button>
+          </Popover>
           <button
             type="button"
             class="lg-icon-btn ch-tool ch-mic"

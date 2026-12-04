@@ -8,6 +8,7 @@ import { useChats, type ChatMessage } from "../../stores/chats";
 import { useFactory } from "../../stores/factory";
 import { usePersonas } from "../../stores/personas";
 import { ApiError, type ChatPermissionDecision } from "../../types/api";
+import type { PermissionLevel } from "../../types/workspace";
 import AttachmentChip from "../chats/AttachmentChip.vue";
 import ChatComposer from "../chats/ChatComposer.vue";
 import { chatTitle, type ChatUpload } from "../chats/chatUtils";
@@ -161,6 +162,17 @@ function retry() {
 }
 const answer = (reqId: string, d: ChatPermissionDecision) =>
   store.answerPermission(chatId.value, reqId, d).catch(fail);
+const updatePersona = (p: {
+  id: string;
+  model?: string;
+  permission?: PermissionLevel;
+}) =>
+  personas
+    .update(p.id, {
+      ...(p.model !== undefined ? { model: p.model } : {}),
+      ...(p.permission ? { permission: p.permission } : {}),
+    })
+    .catch(fail);
 async function remove() {
   try {
     await store.remove(chatId.value);
@@ -317,6 +329,7 @@ onMounted(() => {
           :readonly="!session.canWrite"
           @send="send"
           @stop="store.stop(chatId).catch(fail)"
+          @update-persona="updatePersona"
           @error="toast"
         />
       </div>

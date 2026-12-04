@@ -130,6 +130,7 @@ const esc = (s: string) =>
     .replace(/'/g, "&#39;");
 
 const LINK = /\[([^\]]+)\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)/g;
+const FILE_LINK = /\[([^\]]+)\]\((file:\/\/(?:[^\s()]|\([^\s()]*\))+)\)/g;
 
 function emphasis(t: string) {
   return t
@@ -150,7 +151,8 @@ function inline(escaped: string) {
       hold(
         `<a href="${url}" target="_blank" rel="noopener noreferrer">${emphasis(label)}</a>`,
       ),
-    );
+    )
+    .replace(FILE_LINK, (_, label: string) => hold(`<code>${label}</code>`));
   return restore(emphasis(text));
 }
 

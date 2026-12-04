@@ -30,15 +30,16 @@
 .lg-think > summary .lg-think-ico { width: 14px; height: 14px; color: var(--muted); }
 .lg-worklog > summary .lg-chev { width: 14px; height: 14px; transition: transform var(--dur-fast) var(--ease-out); }
 .lg-worklog[open] > summary .lg-chev { transform: rotate(90deg); }
-.lg-step { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); font-size: 12.5px; color: var(--ink); }
+.lg-worklog .steps { display: grid; gap: 6px; margin-top: 8px; min-width: 0; }
+.lg-step { display: flex; align-items: center; gap: 10px; min-width: 0; max-width: 100%; overflow: hidden; padding: 9px 12px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); font-size: 12.5px; color: var(--ink); }
 .lg-step-dot { width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; flex: none; }
 .lg-step.done .lg-step-dot { background: var(--success); color: var(--surface); }
 .lg-step.failed .lg-step-dot { background: var(--danger); color: var(--surface); }
 .lg-step.running .lg-step-dot { border: 2px solid var(--info); border-right-color: transparent; animation: lg-spin 0.8s linear infinite; }
 .lg-step.running { background-image: linear-gradient(90deg, transparent, var(--tint), transparent); background-size: 50% 100%; background-repeat: no-repeat; animation: lg-sweep 1.6s linear infinite; }
 .lg-step-dot .icon { width: 10px; height: 10px; stroke-width: 2.5; }
-.lg-step-name { font-weight: 600; color: var(--ink); flex: none; }
-.lg-step-arg { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+.lg-step-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ink); }
+.lg-step-arg { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
 .lg-step .cls { font: 600 10px var(--font-mono); text-transform: uppercase; padding: 1px 5px; border-radius: 4px; background: var(--surface-2); color: var(--muted); flex: none; }
 .lg-step.failed { color: var(--danger); border-color: var(--danger-soft); }
 .lg-caret { display: inline-block; width: 7px; height: 15px; margin-left: 2px; border-radius: 1px; background: var(--accent); vertical-align: -2px; animation: lg-blink 0.9s steps(1) infinite; }

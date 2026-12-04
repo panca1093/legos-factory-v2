@@ -1123,10 +1123,6 @@ func (c *acpConn) answerPermission(m acpMsg) {
 		} `json:"options"`
 	}
 	_ = json.Unmarshal(m.Params, &p)
-	if c.agent == "antigravity" && !codexWrites(c.role) {
-		c.reply(m.ID, p.Options, false)
-		return
-	}
 	if c.role == model.AgentChat && c.repo && repoWriteCall(p.ToolCall.Kind, p.ToolCall.Meta.ClaudeCode.ToolName) {
 		name := p.ToolCall.Meta.ClaudeCode.ToolName
 		if name == "" {
@@ -1141,6 +1137,10 @@ func (c *acpConn) answerPermission(m acpMsg) {
 		onPerm := c.onPerm
 		c.mu.Unlock()
 		go c.askTool(m.ID, p.Options, model.RepoToolServer, name, p.ToolCall.RawInput, onPerm)
+		return
+	}
+	if c.agent == "antigravity" && !codexWrites(c.role) {
+		c.reply(m.ID, p.Options, false)
 		return
 	}
 	if c.role == model.AgentPRReviewer {

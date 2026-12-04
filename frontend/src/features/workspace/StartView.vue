@@ -16,6 +16,7 @@ import { useSession } from "../../stores/session";
 import { useChats } from "../../stores/chats";
 import { useFactory } from "../../stores/factory";
 import { usePersonas } from "../../stores/personas";
+import type { PermissionLevel } from "../../types/workspace";
 import ChatComposer from "../chats/ChatComposer.vue";
 import type { ChatUpload } from "../chats/chatUtils";
 import "../chats/chats.css";
@@ -82,7 +83,22 @@ function initSpace() {
     : (factory.projects[0]?.id ?? "");
 }
 watch(() => [route.query.space, factory.projects.length], initSpace);
-onMounted(initSpace);
+onMounted(() => {
+  initSpace();
+  void store.loadModels().catch(() => undefined);
+});
+function updatePersona(p: {
+  id: string;
+  model?: string;
+  permission?: PermissionLevel;
+}) {
+  void personas
+    .update(p.id, {
+      ...(p.model !== undefined ? { model: p.model } : {}),
+      ...(p.permission ? { permission: p.permission } : {}),
+    })
+    .catch((e) => toast(e instanceof Error ? e.message : String(e)));
+}
 onBeforeUnmount(() => {
   if (started)
     void started.then((id) => store.remove(id)).catch(() => undefined);
@@ -161,6 +177,7 @@ async function send(p: {
           :busy="busy"
           :readonly="!session.canWrite"
           @send="send"
+          @update-persona="updatePersona"
           @error="toast"
         />
         <div class="lg-start-space">

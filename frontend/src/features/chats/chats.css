@@ -465,12 +465,17 @@
   align-items: center;
   gap: 5px;
   min-width: 0;
-  max-width: 170px;
+  max-width: 190px;
+  padding: 4px 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.composer .ch-meta-txt {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
-  color: var(--ink);
 }
 .composer .ch-agent-perm .icon {
   flex: none;

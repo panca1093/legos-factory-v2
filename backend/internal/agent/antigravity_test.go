@@ -84,15 +84,22 @@ func TestACPAntigravityRefusedThenCancelled(t *testing.T) {
 	}
 }
 
-func TestACPAntigravityRepoChatRefusesWritesWithoutAsking(t *testing.T) {
+func TestACPAntigravityRepoChatRoutesWritesThroughOnPermission(t *testing.T) {
 	ws := t.TempDir()
 	for _, kind := range []string{"edit", "execute"} {
 		asked := 0
 		res, err := runFake(t, agyHarness(t, "permission", "ACP_FAKE_KIND="+kind, "ACP_FAKE_TITLE=write "+ws+"/a.go"),
 			model.AgentRequest{Role: model.AgentChat, WorkspaceDir: ws, Prompt: "go", RepoAccess: true,
 				OnPermission: func(_ context.Context, _ model.PermissionRequest) bool { asked++; return true }})
-		if err != nil || res.Text != "no" || asked != 0 {
-			t.Fatalf("%s: %q %v asked=%d", kind, res.Text, err, asked)
+		if err != nil || res.Text != "yes" || asked != 1 {
+			t.Fatalf("%s allow: %q %v asked=%d", kind, res.Text, err, asked)
+		}
+		asked = 0
+		res, err = runFake(t, agyHarness(t, "permission", "ACP_FAKE_KIND="+kind, "ACP_FAKE_TITLE=write "+ws+"/a.go"),
+			model.AgentRequest{Role: model.AgentChat, WorkspaceDir: ws, Prompt: "go", RepoAccess: true,
+				OnPermission: func(_ context.Context, _ model.PermissionRequest) bool { asked++; return false }})
+		if err != nil || res.Text != "no" || asked != 1 {
+			t.Fatalf("%s deny: %q %v asked=%d", kind, res.Text, err, asked)
 		}
 	}
 }

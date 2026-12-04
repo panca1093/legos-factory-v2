@@ -98,8 +98,13 @@ const waiting = computed(
             <span v-if="s.class" class="cls">{{
               s.class.replace("_", " ")
             }}</span>
-            <b class="lg-step-name">{{ s.name }}</b>
-            <span v-if="s.target" class="lg-step-arg">{{ s.target }}</span>
+            <b class="lg-step-name" :title="s.name">{{ s.name }}</b>
+            <span
+              v-if="s.target && !s.name.includes(s.target)"
+              class="lg-step-arg"
+              :title="s.target"
+              >{{ s.target }}</span
+            >
           </div>
         </div>
       </details>
