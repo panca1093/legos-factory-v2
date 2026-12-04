@@ -3,17 +3,24 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import {
   AlertCircle,
   ArrowUp,
+  Camera,
   Check,
   ChevronDown,
   FileText,
   FolderGit2,
+  Link2,
+  Mic,
   Paperclip,
+  Plus,
+  Shield,
   Sparkles,
   X,
 } from "lucide-vue-next";
 import Button from "../../components/ui/Button.vue";
 import Popover from "../../components/ui/Popover.vue";
 import type { ChatModel } from "../../stores/chats";
+import type { Persona } from "../../types/workspace";
+import { permissionLabel, pickerLabel } from "../workspace/workspace";
 import { deleteChatFile, uploadChatFile } from "../../services/api/chatFiles";
 import {
   MAX_MESSAGE_BYTES,
@@ -31,17 +38,25 @@ const props = defineProps<{
   ensureChat?: () => Promise<string>;
   dragging?: boolean;
   projects?: { id: string; name: string }[];
+  personas?: Persona[];
 }>();
 const model = defineModel<string>("model", { default: "" });
 const project = defineModel<string>("project", { default: "" });
+const persona = defineModel<string>("persona", { default: "" });
 const emit = defineEmits<{
-  send: [payload: { content: string; files: ChatUpload[] }];
+  send: [
+    payload: { content: string; files: ChatUpload[]; persona_id?: string },
+  ];
   error: [message: string];
 }>();
 const draft = ref(""),
   files = ref<ChatUpload[]>([]),
   menuOpen = ref(false),
   projectOpen = ref(false),
+  plusOpen = ref(false),
+  agentOpen = ref(false),
+  linkOpen = ref(false),
+  linkText = ref(""),
   ta = ref<HTMLTextAreaElement>(),
   picker = ref<HTMLInputElement>();
 const ctrls = new Map<string, AbortController>();
@@ -76,6 +91,23 @@ const modelName = computed(
 const projectName = computed(
   () => props.projects?.find((p) => p.id === project.value)?.name ?? "Project",
 );
+const workspace = computed(() => props.personas !== undefined);
+const agentName = computed(() =>
+  pickerLabel(props.personas ?? [], persona.value),
+);
+const picked = computed(
+  () =>
+    props.personas?.find((p) => p.id === persona.value) ??
+    (props.personas?.length === 1 ? props.personas[0] : undefined),
+);
+function addLink() {
+  const url = linkText.value.trim();
+  if (!url) return;
+  draft.value = draft.value ? `${draft.value}\n${url}` : url;
+  linkText.value = "";
+  linkOpen.value = false;
+  void nextTick(resize);
+}
 function pickProject(id: string) {
   project.value = id;
   projectOpen.value = false;
@@ -99,6 +131,7 @@ function submit() {
   emit("send", {
     content: draft.value.trim(),
     files: files.value.map((f) => ({ ...f, preview: undefined })),
+    ...(workspace.value ? { persona_id: persona.value } : {}),
   });
   files.value.forEach(revoke);
   ctrls.clear();
@@ -263,7 +296,15 @@ watch(
   },
 );
 onBeforeUnmount(discardAll);
-defineExpose({ restore, attach, focus: () => ta.value?.focus() });
+defineExpose({
+  restore,
+  attach,
+  focus: () => ta.value?.focus(),
+  fill: (text: string) => {
+    draft.value = text;
+    void nextTick(resize);
+  },
+});
 </script>
 <template>
   <div class="composer" :class="{ drop: dragging }">
@@ -305,6 +346,17 @@ defineExpose({ restore, attach, focus: () => ta.value?.focus() });
         </button>
       </span>
     </div>
+    <form v-if="linkOpen" class="ch-chips" @submit.prevent="addLink">
+      <input
+        v-model="linkText"
+        class="lg-field"
+        type="url"
+        aria-label="Link"
+        placeholder="https://…"
+        style="max-width: 320px; min-height: 32px"
+      />
+      <Button small variant="primary" type="submit">Add link</Button>
+    </form>
     <textarea
       ref="ta"
       v-model="draft"
@@ -317,7 +369,40 @@ defineExpose({ restore, attach, focus: () => ta.value?.focus() });
       @paste="onPaste"
     ></textarea>
     <div class="ch-bar">
+      <Popover v-if="workspace" v-model:open="plusOpen" up>
+        <template #trigger="{ toggle }">
+          <button
+            type="button"
+            class="lg-icon-btn ch-tool"
+            aria-label="Add to message"
+            :aria-expanded="plusOpen"
+            :disabled="locked"
+            @click="toggle"
+          >
+            <Plus class="icon" />
+          </button>
+        </template>
+        <button
+          type="button"
+          @click="
+            picker?.click();
+            plusOpen = false;
+          "
+        >
+          <Paperclip class="icon" />Add files or photos
+        </button>
+        <button type="button" disabled title="Desktop app">
+          <Camera class="icon" />Take a screenshot · Desktop app
+        </button>
+        <button type="button" disabled title="Desktop app">
+          <Mic class="icon" />Dictation · Desktop app
+        </button>
+        <button type="button" @click="linkOpen = true">
+          <Link2 class="icon" />Add a link
+        </button>
+      </Popover>
       <button
+        v-else
         type="button"
         class="lg-icon-btn ch-tool"
         aria-label="Attach files"
@@ -334,7 +419,49 @@ defineExpose({ restore, attach, focus: () => ta.value?.focus() });
           : fileBlock || "Enter to send · Shift+Enter for a new line"
       }}</span>
       <div class="ch-end">
-        <Popover v-if="projects" v-model:open="projectOpen" up>
+        <template v-if="workspace">
+          <Popover v-model:open="agentOpen" up>
+            <template #trigger="{ toggle }">
+              <Button
+                variant="ghost"
+                small
+                data-test="agent-picker"
+                aria-label="Agent"
+                :aria-expanded="agentOpen"
+                :disabled="locked || personas!.length < 2"
+                @click="toggle"
+                >{{ agentName
+                }}<ChevronDown v-if="personas!.length > 1" class="icon"
+              /></Button>
+            </template>
+            <button
+              v-for="p in [{ id: '', name: 'Auto' }, ...personas!]"
+              :key="p.id"
+              type="button"
+              :aria-pressed="p.id === persona"
+              @click="
+                persona = p.id;
+                agentOpen = false;
+              "
+            >
+              <Check
+                class="icon"
+                :style="{ opacity: p.id === persona ? 1 : 0 }"
+              />{{ p.name }}
+            </button>
+          </Popover>
+          <span v-if="picked" class="lg-hint" data-test="agent-model">{{
+            picked.model || "Default model"
+          }}</span>
+          <span v-if="picked" class="lg-hint" data-test="agent-permission"
+            ><Shield
+              class="icon"
+              style="width: 12px; height: 12px; vertical-align: -2px"
+            />
+            {{ permissionLabel[picked.permission] }}</span
+          >
+        </template>
+        <Popover v-if="projects && !workspace" v-model:open="projectOpen" up>
           <template #trigger="{ toggle }">
             <Button
               variant="ghost"
@@ -360,7 +487,7 @@ defineExpose({ restore, attach, focus: () => ta.value?.focus() });
             />{{ p.name }}
           </button>
         </Popover>
-        <Popover v-model:open="menuOpen" up>
+        <Popover v-if="!workspace" v-model:open="menuOpen" up>
           <template #trigger="{ toggle }">
             <Button
               variant="ghost"

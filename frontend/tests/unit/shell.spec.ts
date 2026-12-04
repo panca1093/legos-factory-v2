@@ -22,12 +22,12 @@ beforeEach(() => {
     }),
   );
 });
-it("shows navigation, the prototype desktop topbar, search shortcut and theme toggle", async () => {
+it("shows the desktop shell: sidebar, titlebar, palette shortcut and theme toggle", async () => {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: "/:pathMatch(.*)*", component: { template: "<div />" } }],
   });
-  await router.push("/projects");
+  await router.push("/tasks");
   await router.isReady();
   useSession().user = { id: "u", name: "Panca", email: "p@x", role: "OWNER" };
   const f = useFactory();
@@ -39,23 +39,18 @@ it("shows navigation, the prototype desktop topbar, search shortcut and theme to
     attachTo: document.body,
   });
   await flushPromises();
-  for (const label of ["Home", "Chats", "Projects", "Reviews", "Knowledge"])
-    expect(
-      w
-        .find(
-          `.topnav a[href="${label === "Home" ? "/" : "/" + label.toLowerCase()}"]`,
-        )
-        .text(),
-    ).toContain(label);
-  expect(w.find(".topbar .kbtn").exists()).toBe(true);
-  expect(w.find(".avatar-btn").exists()).toBe(true);
+  expect(w.find(".lg-titlebar").exists()).toBe(true);
+  expect(w.find(".lg-side-search").exists()).toBe(true);
+  expect(w.find('[aria-label="Account menu"]').exists()).toBe(true);
   document.dispatchEvent(
     new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }),
   );
   await flushPromises();
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
-    "Find your next piece",
+    "Search everything",
   );
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  await flushPromises();
   await w.find('[aria-label="Switch theme"]').trigger("click");
   expect(document.documentElement.dataset.theme).toBe("dark");
   w.unmount();

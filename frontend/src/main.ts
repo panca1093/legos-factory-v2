@@ -5,5 +5,7 @@ import { router } from "./app/router";
 import "./styles/global.css";
 import "./styles/lg.css";
 import "./styles/shell.css";
+import "./styles/desktop.css";
+import "./styles/workspace.css";
 
 createApp(App).use(createPinia()).use(router).mount("#app");

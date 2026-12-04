@@ -376,6 +376,10 @@ export interface ChatPermission {
   tool: string;
   input: string;
   state: "pending" | "answering" | "allowed" | "denied" | "expired";
+  approval_id?: string;
+  action?: string;
+  reason?: string;
+  taint_sources?: string[];
 }
 
 export const MCP_ROLES = [
