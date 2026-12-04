@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -989,6 +990,9 @@ func (c *Chat) answer(ctx context.Context, gone <-chan struct{}, ch *model.Chat,
 			}
 		}
 	}
+	if g != nil && g.persona != nil {
+		sel = gateSelection(g, sel, g.persona.MCPAllow)
+	}
 	mcp := mcpFingerprint(model.AgentRequest{MCP: sel.Servers, MCPAllow: sel.Allow, MCPDeny: sel.Deny, MCPAsk: sel.Ask})
 	if len(sel.Servers) > 0 {
 		info.mcpBytes = sel.Bytes
@@ -1225,6 +1229,26 @@ func truncateBytes(s string, n int) string {
 		n--
 	}
 	return s[:n]
+}
+
+// gateSelection sends every allowed MCP call through the gate (the harness only asks for tools on the ask list), keeps the
+// user's own ask choices in g, and narrows the allow list to the persona's mcp_allow (server names or tool names) when it has one.
+func gateSelection(g *turnGate, sel model.MCPSelection, personaAllow []string) model.MCPSelection {
+	g.userAsk = map[string]bool{}
+	for _, n := range sel.Ask {
+		g.userAsk[n] = true
+	}
+	if len(personaAllow) > 0 {
+		var allow []string
+		for _, n := range sel.Allow {
+			if slices.ContainsFunc(personaAllow, func(a string) bool { return a == n || strings.HasPrefix(n, "mcp__"+a+"__") }) {
+				allow = append(allow, n)
+			}
+		}
+		sel.Allow = allow
+	}
+	sel.Ask = slices.Clone(sel.Allow)
+	return sel
 }
 
 // readOnlySelection removes the tools that need a human's approval, which are the ones that change something.

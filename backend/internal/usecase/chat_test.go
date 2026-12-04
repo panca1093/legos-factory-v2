@@ -567,7 +567,7 @@ func TestChatProjectChatReadsItsCheckout(t *testing.T) {
 	if e := evs[1]; e.ProjectID != "p1" || e.SHA != "0123456789abcdef0123456789abcdef01234567" {
 		t.Fatalf("repo event: %+v", e)
 	}
-	if e := evs[2]; fmt.Sprint(e.Tools) != "[{Read File a.go false}]" {
+	if e := evs[2]; fmt.Sprint(e.Tools) != "[{Read File  a.go false}]" {
 		t.Fatalf("step event: %+v", e)
 	}
 	if fmt.Sprint(r.usage.amounts) != "[250000]" {
