@@ -43,7 +43,7 @@ A desktop app where one person talks to their own agents about anything, inside 
 
 The prototype's ten steps. Each is a requirement.
 
-1. **Connect an agent.** First launch shows the CLIs found on PATH (`claude`, `codex`, `opencode`, `agy`) with their login state. A signed-in CLI has "Use"; a CLI that is not signed in offers "Sign in in Terminal"; a missing one offers "How to install". "Use an API key instead" is a link, not a form on this screen.
+1. **Connect an agent.** First launch shows the CLIs found on PATH (`claude`, `codex`, `opencode`, `agy`) with their login state. A signed-in CLI has "Use"; a CLI that is not signed in offers "Sign in in Terminal"; a missing one offers "How to install". There is no API-key path: Legos only uses the session the CLI already has.
 2. **Meet your first agent.** Name (default "Kai"), the factory default soul (editable, with "Reset to default"), the harness and model just chosen, the permission level (default Accept edits). "Create Kai".
 3. **Start.** The start screen: greeting, the composer, and under it the space picker. With no space yet the picker is open: recent folders, "Add folder as space… ⌘O", "Clone a repository…". With a git space, "Continue uncommitted work · N files" appears. Starter questions sit below. The same screen opens for "+" next to Spaces and for ⌘N.
 4. **First answer.** The thread header names the agent and why ("your only agent"). The reply follows §6. The sidebar shows the agent as working with a live dot on the thread.
@@ -90,7 +90,7 @@ The prototype's ten steps. Each is a requirement.
 | Group | Page | Rows |
 |---|---|---|
 | Agents | Agents | each agent (Edit); templates (Browse); greeting order |
-| Agents | Harnesses and accounts | each detected CLI with login state and which agents use it; "Add an API key account" |
+| Agents | Harnesses | each detected CLI with its login state, the login command when signed out, and which agents use it |
 | Connections | MCP servers | each server, marked outside, with the agents allowed; "Connect a server" (lists tools before any agent can use them) |
 | Connections | Skills | catalog with the agents using each skill, `sdlc-procedure` among them; "Add from a folder" |
 | Knowledge | Memory | per-agent and personal stores with counts; personal writes waiting for review; "Reflect in the background"; "Semantic recall" |
@@ -108,6 +108,6 @@ The prototype's ten steps. Each is a requirement.
 
 1. Router model and its fallback when no cheap model is available.
 2. Data directory layout inside `~/.legos-factory` (proposal in `ARCHITECTURE.md` §4, awaiting the owner).
-3. Migration of existing work orders, per-role accounts and playbooks.
+3. Migration of existing work orders and playbooks; extra logins and API-key accounts are dropped (W09).
 4. Default souls: final text for each template (the prototype has Kai and Inspector).
 5. Whether `ask_agent` may ever answer in a side thread (POSITION allows it; the prototype only shows same-thread).

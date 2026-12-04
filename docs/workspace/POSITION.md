@@ -23,7 +23,7 @@ Workspace (legos)
 │   └── threads   ← conversations in that folder
 ├── Tasks         = (under construction) work that outlives one thread
 └── Factory       = the platform, shown as settings
-    ├── Harnesses and accounts   ← the user's own logged-in CLIs
+    ├── Harnesses                ← the user's own logged-in CLIs, used as they are
     ├── MCP servers              ← outside services, allowed per agent
     ├── Skills                   ← installable per agent
     ├── Memory                   ← per agent + personal, factory is the gatekeeper
@@ -108,7 +108,7 @@ One durable front door for every cause of work: the user, another agent, a sched
 - Agents write through memory tools; the factory owns scopes and trust: no writes to another agent's scope, personal writes are reviewed first, untrusted content never passes.
 
 ### Harness connection
-No configuration: scan PATH for `claude`, `codex`, `opencode`, `agy`, check each CLI's own login, offer "Use" with one click; models come from the CLI. API keys are an option under Factory › Harnesses and accounts.
+No configuration: scan PATH for `claude`, `codex`, `opencode`, `agy`, check each CLI's own login, offer "Use" with one click; models come from the CLI. There are no extra logins and no API keys: Legos uses the session each CLI already has (W09).
 
 ### Tasks
 A sidebar entry, **under construction**. It will hold work that outlives one thread: scheduled runs, work across spaces, SDLC procedure runs. Until it exists, everything starts from a thread.
@@ -117,7 +117,7 @@ A sidebar entry, **under construction**. It will hold work that outlives one thr
 The work-order state machine stays as a **procedure** an agent can start when work needs a reviewable, replayable change (plan → build → inspect → PR), shipped as the `sdlc-procedure` skill. Ordinary conversation never goes through it. A work order is the record of one procedure run.
 
 ### What the old setup becomes
-- **Per-role accounts** → the harness, account and model of each agent.
+- **Per-role accounts, extra logins, API-key accounts** → gone; each agent picks a harness and model, and the harness runs on the CLI's existing session (W09).
 - **Role playbooks** → skills, installed per agent.
 - **Roles** → templates.
 - **Approvals page, Factory dashboard** → approval cards in threads, Factory settings.
@@ -129,7 +129,7 @@ The work-order state machine stays as a **procedure** an agent can start when wo
 | F01 Factory-first, not a chat agent | **Superseded by W02.** Conversation is the centre; the factory is a procedure |
 | F02 Roles map to profiles | **Superseded by W03.** Agents with soul, harness and permission; roles become templates |
 | F03 One harness protocol (ACP) | Holds |
-| F04 Credentials: API keys or subscription tokens | Holds; the CLI's own login is the default path |
+| F04 Credentials: API keys or subscription tokens | **Superseded by W09.** Only the CLI's existing session |
 | F05 Foreman loop confined by a state machine | Holds **inside the SDLC procedure only** |
 | F06 Store facts, derive status | Holds, and extends to the mailbox |
 | F07 Workspace volume, sandbox container | Already superseded by the local worktree model |
@@ -141,7 +141,7 @@ The work-order state machine stays as a **procedure** an agent can start when wo
 
 1. **Router model:** which account and model run the classifier, and what happens when no account is cheap?
 2. **Data directory:** `~/.legos-factory` is kept; its new layout is proposed in `ARCHITECTURE.md` §4.
-3. **Migration:** how existing work orders, per-role accounts and playbooks move into the new shape.
+3. **Migration:** how existing work orders and playbooks move into the new shape; stored accounts are dropped.
 4. **Naming:** "Factory" names the platform settings; does the SDLC procedure need its own name?
 5. **Gateways** (Discord first): when, and their default trust level.
 6. **ONNX leftovers:** hugot's pure-Go XLM-R tokenizer is inexact (drift unmeasured); a quantised e5 is untried.

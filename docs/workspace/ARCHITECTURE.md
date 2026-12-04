@@ -59,29 +59,32 @@ Crash and restart: deliveries without a result are reconciled by id. A delivery 
 
 - One SQLite file in the data directory. New tables for agents, spaces, threads, messages and parts, deliveries, approvals, memory items and vectors.
 - Vectors are float32 blobs scored in Go; no SQLite extension (pure-Go driver).
-- Attachments and model files live beside the database.
-- **Data directory: `~/.legos-factory`** (owner's decision, 2026-12-04), with a new layout inside. *Proposed, for the owner's review:*
+- Attachments live under each space's folder (layout below).
+- **Data directory: `~/.legos-factory`** (owner's decision, 2026-12-04), with a new layout inside (accepted 2026-12-04):
 
 ```
 ~/.legos-factory/
 ├── factory.db              ← one SQLite store (renamed legos.db at cutover)
 ├── secret.key              ← unchanged
-├── accounts/<harness>/<id>/ ← unchanged: per-account CLI homes
 ├── agents/<agent-id>/      ← per-agent state: session handles, soul history, memory exports
 ├── spaces/<space-id>/      ← per-space app data
 │   ├── attachments/        ← was chat-files/
 │   └── worktrees/          ← was worktrees/ (SDLC procedure runs)
-├── models/                 ← ONNX models, downloaded on first use
-├── logs/
 └── legacy/                 ← knowledge/, chat/, stacks/, agent-probe/ moved here at cutover
 ```
+
+  Outside the data directory, things that belong to the app, not the owner:
+  - logs: `~/Library/Logs/Legos/` (readable in Console.app)
+  - ONNX models: `~/Library/Caches/Legos/models/` (downloaded again when missing)
+
+  The existing `accounts/` (extra logins) and `logs/` go to `legacy/` at cutover.
 
   Until cutover the web app on `main` uses the same `factory.db`, so workspace migrations only add tables and columns, and files move only in the stage 7 migration.
 
 ## 5. Harnesses
 
 - Detection: `exec.LookPath` for each known CLI, then the CLI's own status command for the login state, cached and refreshed on window focus.
-- Every agent runs through ACP (F03). Model lists come from the harness. API-key accounts stay supported (existing api-key-accounts code).
+- Every agent runs through ACP (F03) on the CLI's existing session (`~/.claude`, `~/.codex`, …). Legos stores no logins and no API keys (W09). Model lists come from the harness.
 - One ACP session per (agent, thread), resumed while the thread is open; idle sessions are closed after a timeout.
 
 ## 6. Routing
