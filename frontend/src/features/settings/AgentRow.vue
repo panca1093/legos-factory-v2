@@ -400,7 +400,10 @@ const showBars = computed(() => {
       <p v-if="usedBy(loginAccounts).length" class="help" data-test="used-by">
         Used by {{ usedBy(loginAccounts).join(", ") }}
       </p>
-      <div v-if="loginAccounts.length > 1" class="accounts">
+      <div
+        v-if="loginAccounts.length > 1 || apiAccounts.some((a) => a.active)"
+        class="accounts"
+      >
         <div
           v-for="a in loginAccounts"
           :key="a.id"
