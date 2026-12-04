@@ -21,6 +21,7 @@ const personas = usePersonas(),
   skills = useSkills();
 const form = reactive<PersonaDraft>({ ...props.initial });
 const servers = ref<McpServer[]>([]);
+const accessError = ref("");
 const levels = Object.keys(permissionLabel) as PermissionLevel[];
 
 const touched = ref(
@@ -75,11 +76,18 @@ const partialServer = (name: string) =>
   !allowed.value.includes(name) &&
   allowed.value.some((n) => n.startsWith(`mcp__${name}__`));
 function toggleServer(name: string) {
+  accessError.value = "";
   const rest = allowed.value.filter(
     (n) => n !== name && !n.startsWith(`mcp__${name}__`),
   );
-  if (allowed.value.includes(name)) form.mcp_allow = rest;
-  else if (partialServer(name)) {
+  if (allowed.value.includes(name)) {
+    if (!rest.length) {
+      accessError.value =
+        "An empty selection grants access to every server. Pick another server first.";
+      return;
+    }
+    form.mcp_allow = rest;
+  } else if (partialServer(name)) {
     if (
       !window.confirm(
         `This agent can use only some ${name} tools. Allow the whole server?`,
@@ -224,6 +232,9 @@ onMounted(() => {
                 ? "Only the selected servers."
                 : "None selected: this agent can use every server."
             }}
+          </p>
+          <p v-if="accessError" class="form-error" role="alert">
+            {{ accessError }}
           </p>
         </div>
         <div>

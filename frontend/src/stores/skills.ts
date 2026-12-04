@@ -10,6 +10,7 @@ import type {
 import { unwrap } from "./personas";
 
 const enc = encodeURIComponent;
+type SkillRevision = Pick<Skill, "id" | "revision">;
 const missing = (r: PromiseSettledResult<unknown>) =>
   r.status === "rejected" &&
   r.reason instanceof ApiError &&
@@ -74,10 +75,10 @@ export const useSkills = defineStore("skills", {
         await this.load();
       }
     },
-    async install(ids: string[]) {
+    async install(skills: SkillRevision[]) {
       try {
-        for (const id of ids)
-          await api.post(`/api/v1/skills/${enc(id)}/install`);
+        for (const { id, revision } of skills)
+          await api.post(`/api/v1/skills/${enc(id)}/install`, { revision });
       } finally {
         await this.load();
       }
@@ -89,11 +90,15 @@ export const useSkills = defineStore("skills", {
         await this.load();
       }
     },
-    async installPlugin(sourceId: string, plugin: string) {
+    async installPlugin(sourceId: string, plugin: string, skills: SkillRevision[]) {
       try {
+        const revisions = skills.every((skill) => skill.revision)
+          ? Object.fromEntries(skills.map(({ id, revision }) => [id, revision]))
+          : undefined;
         return this.absorb(
           await api.post<SkillSourceResult>(
             `/api/v1/skill-sources/${enc(sourceId)}/plugins/${enc(plugin)}/install`,
+            { revisions },
           ),
         );
       } finally {

@@ -54,8 +54,8 @@ const sourceOf = (k: Skill) =>
   skills.sources.find((s) => s.id === k.source_id)?.name ?? k.source_kind;
 
 function installSkill(k: Skill) {
-  if (trusted(k.source_kind)) return act(() => skills.install([k.id]));
-  askInstall(k.name, [k], () => skills.install([k.id]));
+  if (trusted(k.source_kind)) return act(() => skills.install([k]));
+  askInstall(k.name, [k], () => skills.install([k]));
 }
 function uninstall(k: Skill) {
   if (
@@ -92,7 +92,7 @@ function installPlugin(
   plugin: ReturnType<typeof pluginsOf>[number],
 ) {
   askInstall(plugin.name, plugin.skills, () =>
-    skills.installPlugin(s.id, plugin.name),
+    skills.installPlugin(s.id, plugin.name, plugin.skills),
   );
 }
 
@@ -109,7 +109,7 @@ async function addSource(
       : await skills.addSource(kind, ref);
     const fresh = res.skills.filter((k) => !k.installed);
     if (kind === "marketplace" || !fresh.length) return;
-    const run = () => skills.install(fresh.map((k) => k.id));
+    const run = () => skills.install(fresh);
     if (kind === "folder") await run();
     else askInstall(res.source.name || kind, fresh, run);
   }, addError);

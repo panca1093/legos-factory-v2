@@ -145,13 +145,19 @@ describe("skills store", () => {
   it("installs by id and installs a plugin through the plugin endpoint", async () => {
     const calls = stubApi({});
     const s = useSkills();
-    await s.install(["x", "y"]);
-    await s.installPlugin("src1", "my plugin");
+    const selection = [{ id: "x", revision: "r1" }, { id: "y", revision: "r2" }];
+    await s.install(selection);
+    await s.installPlugin("src1", "my plugin", selection);
     const posts = calls.filter((c) => c.method === "POST").map((c) => c.url);
     expect(posts).toEqual([
       "/api/v1/skills/x/install",
       "/api/v1/skills/y/install",
       "/api/v1/skill-sources/src1/plugins/my%20plugin/install",
+    ]);
+    expect(calls.filter((c) => c.method === "POST").map((c) => c.body)).toEqual([
+      { revision: "r1" },
+      { revision: "r2" },
+      { revisions: { x: "r1", y: "r2" } },
     ]);
   });
 });
@@ -350,6 +356,21 @@ describe("agent form skills and servers", () => {
     mcp_allow: [],
     skills: [],
   };
+  it("keeps the last restricted MCP server selected", async () => {
+    stubApi({
+      "GET /api/v1/mcp-servers": {
+        servers: [{ id: "m1", name: "github" }, { id: "m2", name: "docs" }],
+      },
+    });
+    const w = mount(AgentForm, {
+      props: { initial: { ...draft, mcp_allow: ["github"] }, submitLabel: () => "Save" },
+    });
+    await flushPromises();
+    await w.findAll(".lg-chipbtn").find((b) => b.text() === "github")!.trigger("click");
+    expect(w.get('[role="alert"]').text()).toContain("Pick another server first.");
+    await w.find("form").trigger("submit");
+    expect(w.emitted("submit")?.[0]?.[0]).toMatchObject({ mcp_allow: ["github"] });
+  });
   it("toggles installed skill names and says empty MCP means all", async () => {
     stubApi({
       "GET /api/v1/skills": {

@@ -31,6 +31,7 @@ export type SkillSourceKind =
 
 export interface Skill {
   id: string;
+  revision?: string;
   name: string;
   description: string;
   source_id: string;
