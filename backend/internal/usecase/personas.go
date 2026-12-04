@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"legos-factory/backend/internal/mailbox"
 	"legos-factory/backend/internal/model"
 )
 
@@ -37,6 +38,36 @@ type Personas struct {
 	Store  PersonaStore
 	Agents *Agents
 	Now    func() time.Time
+	// Lanes and Approvals, when set, turn an agent's status into working or waiting.
+	Lanes     PersonaLanes
+	Approvals PersonaApprovals
+}
+
+// markActivity sets working for an agent whose lane has a running delivery and waiting for one with a pending approval.
+func (s *Personas) markActivity(ctx context.Context, ps []*model.Persona) {
+	if len(ps) == 0 {
+		return
+	}
+	ids, lanes := make([]string, len(ps)), make([]string, len(ps))
+	for i, p := range ps {
+		ids[i], lanes[i] = p.ID, mailbox.AgentLane(p.ID)
+	}
+	var running map[string]bool
+	var pending map[string]int
+	if s.Lanes != nil {
+		running, _ = s.Lanes.RunningLanes(ctx, lanes)
+	}
+	if s.Approvals != nil {
+		pending, _ = s.Approvals.PendingByPersona(ctx, ids)
+	}
+	for i, p := range ps {
+		switch {
+		case pending[p.ID] > 0:
+			p.Status = "waiting"
+		case running[lanes[i]]:
+			p.Status = "working"
+		}
+	}
 }
 
 // PersonaInput creates an agent. A Template fills whatever Color, Soul and Permission leave empty.
@@ -110,9 +141,11 @@ func (s *Personas) Create(ctx context.Context, u *model.User, in PersonaInput) (
 
 func (s *Personas) List(ctx context.Context, u *model.User) ([]model.Persona, error) {
 	ps, err := s.Store.List(ctx, u.ID)
+	ptrs := make([]*model.Persona, len(ps))
 	for i := range ps {
-		withStatus(&ps[i])
+		ptrs[i] = withStatus(&ps[i])
 	}
+	s.markActivity(ctx, ptrs)
 	return ps, err
 }
 
@@ -121,7 +154,8 @@ func (s *Personas) Get(ctx context.Context, u *model.User, id string) (*model.Pe
 	if err != nil {
 		return nil, err
 	}
-	return withStatus(p), nil
+	s.markActivity(ctx, []*model.Persona{withStatus(p)})
+	return p, nil
 }
 
 func (s *Personas) Update(ctx context.Context, u *model.User, id string, in PersonaPatch) (*model.Persona, error) {
@@ -163,7 +197,8 @@ func (s *Personas) Update(ctx context.Context, u *model.User, id string, in Pers
 	if err := s.Store.Update(ctx, p); err != nil {
 		return nil, personaStoreErr(err)
 	}
-	return withStatus(p), nil
+	s.markActivity(ctx, []*model.Persona{withStatus(p)})
+	return p, nil
 }
 
 func (s *Personas) Delete(ctx context.Context, u *model.User, id string) error {

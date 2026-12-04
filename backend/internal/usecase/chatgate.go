@@ -1,0 +1,207 @@
+package usecase
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"sync"
+
+	"legos-factory/backend/internal/gate"
+	"legos-factory/backend/internal/mailbox"
+	"legos-factory/backend/internal/model"
+)
+
+const legacyLane = "agent:legacy"
+
+// turnGate is one turn's view of the gate: its delivery, the agent's permission level and what the turn has read from outside.
+type turnGate struct {
+	mu       sync.Mutex
+	turn     gate.Turn
+	delivery *mailbox.Delivery
+	persona  *model.Persona // nil: no agent, every writing call asks the user
+}
+
+func (g *turnGate) snapshot() gate.Turn {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return gate.Turn{Tainted: g.turn.Tainted, Sources: append([]string(nil), g.turn.Sources...)}
+}
+
+func (g *turnGate) observe(c gate.Class, source string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.turn.Observe(c, source)
+}
+
+// heldCall is a writing call the gate refused to allow on its own.
+type heldCall struct {
+	g      *turnGate
+	class  gate.Class
+	reason string
+}
+
+func newMessageID() string {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	return "msg_" + hex.EncodeToString(b)
+}
+
+// beginDelivery queues the user's message for the agent's lane and claims it. dup is the existing delivery when the idem key was already used; d is nil then.
+func (c *Chat) beginDelivery(ctx context.Context, u *model.User, chatID string, in ChatSend, persona *model.Persona) (d, dup *mailbox.Delivery, err error) {
+	lane, toID := legacyLane, ""
+	if persona != nil {
+		lane, toID = mailbox.AgentLane(persona.ID), persona.ID
+	}
+	idem := in.IdemKey
+	if idem == "" {
+		idem = newMessageID()
+	}
+	body, _ := json.Marshal(mailbox.Question{Text: strings.TrimSpace(in.Content)})
+	msg := mailbox.Message{ID: newMessageID(), ThreadID: chatID, Kind: mailbox.KindQuestion, FromKind: "user", FromID: u.ID, Body: body, IdemKey: idem}
+	ds, err := c.Mail.Enqueue(ctx, msg, []mailbox.Target{{Lane: lane, ToID: toID, Origin: "user"}}, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	if ds[0].MessageID != msg.ID {
+		return nil, &ds[0], nil
+	}
+	claimed, err := c.Mail.Claim(ctx, lane)
+	if err != nil || claimed == nil || claimed.ID != ds[0].ID {
+		_ = c.Mail.Cancel(ctx, ds[0].ID)
+		if err == nil {
+			err = ErrChatBusy
+		}
+		return nil, nil, err
+	}
+	return claimed, nil, nil
+}
+
+// stepCall guesses the call behind a step: the harness reports a title and target, not the input.
+func stepCall(t model.AgentTool) (server, tool string, input map[string]any) {
+	if rest, ok := strings.CutPrefix(t.Name, "mcp__"); ok {
+		if s, n, ok := strings.Cut(rest, "__"); ok {
+			return s, n, nil
+		}
+	}
+	w, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(t.Name)), " ")
+	switch {
+	case w == "bash" || w == "shell" || w == "execute":
+		return model.RepoToolServer, "bash", map[string]any{"command": t.Target}
+	case gate.Classify(model.RepoToolServer, w, nil) != gate.ClassShell:
+		return model.RepoToolServer, w, nil
+	}
+	// TODO: uncertain — a title that is neither a known tool nor a command is classed as shell (the safe side), verify against real harness titles
+	return model.RepoToolServer, "bash", map[string]any{"command": t.Name}
+}
+
+// observeStep classes each tool of a step, taints the turn on outside reads and marks the delivery acted on changes.
+func (c *Chat) observeStep(ctx context.Context, g *turnGate, tools []model.AgentTool) []string {
+	classes := make([]string, len(tools))
+	for i, t := range tools {
+		server, name, input := stepCall(t)
+		cl := gate.Classify(server, name, input)
+		classes[i] = string(cl)
+		switch {
+		case cl == gate.ClassOutsideRead:
+			src := "web: " + strings.TrimSpace(t.Target+" "+t.Name)
+			if server != model.RepoToolServer {
+				src = server + ": " + name
+			}
+			g.observe(cl, src)
+			_ = c.Mail.Taint(ctx, g.delivery.ID, src)
+		case gate.IsChange(cl) && !t.Failed:
+			_ = c.Mail.MarkActed(ctx, g.delivery.ID)
+		}
+	}
+	return classes
+}
+
+// gatedPermission decides a writing call for an agent: allow on its own, or hold it for the user with an approval card.
+func (c *Chat) gatedPermission(hctx, turn context.Context, gone <-chan struct{}, chatID string, g *turnGate, p model.PermissionRequest, announced func(), emit func(ChatEvent)) bool {
+	class := gate.Classify(p.Server, p.Tool, p.Input)
+	decision, reason := gate.Decide(gate.Level(g.persona.Permission), class, g.snapshot())
+	if decision == gate.Allow {
+		if gate.IsChange(class) {
+			_ = c.Mail.MarkActed(context.WithoutCancel(turn), g.delivery.ID)
+		}
+		return true
+	}
+	return c.askUser(hctx, turn, gone, chatID, p, announced, emit, &heldCall{g: g, class: class, reason: reason})
+}
+
+// ChatSummary is a chat as the list shows it.
+type ChatSummary struct {
+	model.Chat
+	PendingApprovals int `json:"pending_approvals"`
+}
+
+func (c *Chat) ListSummaries(ctx context.Context, u *model.User) ([]ChatSummary, error) {
+	chats, err := c.Store.List(ctx, u.ID)
+	if err != nil {
+		return nil, err
+	}
+	var pending map[string]int
+	if c.Gate != nil && len(chats) > 0 {
+		ids := make([]string, len(chats))
+		for i, ch := range chats {
+			ids[i] = ch.ID
+		}
+		if pending, err = c.Gate.PendingByThread(ctx, ids); err != nil {
+			return nil, err
+		}
+	}
+	out := make([]ChatSummary, len(chats))
+	for i, ch := range chats {
+		out[i] = ChatSummary{Chat: ch, PendingApprovals: pending[ch.ID]}
+	}
+	return out, nil
+}
+
+func (c *Chat) Deliveries(ctx context.Context, u *model.User, chatID string) ([]mailbox.Delivery, error) {
+	if _, err := c.own(ctx, u, chatID); err != nil {
+		return nil, err
+	}
+	if c.Mail == nil {
+		return []mailbox.Delivery{}, nil
+	}
+	return c.Mail.Thread(ctx, chatID)
+}
+
+func (c *Chat) Approvals(ctx context.Context, u *model.User, chatID string) ([]gate.Approval, error) {
+	if _, err := c.own(ctx, u, chatID); err != nil {
+		return nil, err
+	}
+	if c.Gate == nil {
+		return []gate.Approval{}, nil
+	}
+	return c.Gate.Thread(ctx, chatID)
+}
+
+// Retry answers the user's message of an interrupted delivery again, as a new turn.
+func (c *Chat) Retry(ctx context.Context, u *model.User, chatID, deliveryID string, emit func(ChatEvent)) error {
+	ds, err := c.Deliveries(ctx, u, chatID)
+	if err != nil {
+		return err
+	}
+	for _, d := range ds {
+		if d.ID != deliveryID {
+			continue
+		}
+		if d.State != mailbox.StateInterrupted || d.Kind != mailbox.KindQuestion {
+			return fmt.Errorf("%w: only an interrupted question can be retried", ErrInvalid)
+		}
+		m, err := c.Mail.Message(ctx, d.MessageID)
+		if err != nil {
+			return err
+		}
+		var q mailbox.Question
+		if err := json.Unmarshal(m.Body, &q); err != nil {
+			return err
+		}
+		return c.Send(ctx, u, chatID, ChatSend{Content: q.Text, PersonaID: d.ToID}, emit)
+	}
+	return fmt.Errorf("%w: delivery not found", model.ErrChatNotFound)
+}

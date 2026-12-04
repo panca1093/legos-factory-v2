@@ -389,3 +389,49 @@ func (s *Store) Reconcile(ctx context.Context) (int, error) {
 func (s *Store) Thread(ctx context.Context, threadID string) ([]Delivery, error) {
 	return queryDeliveries(ctx, s.DB, `d.thread_id = ?`, threadID)
 }
+
+// Cancel withdraws a delivery that was never claimed.
+func (s *Store) Cancel(ctx context.Context, id string) error {
+	return s.transition(ctx, id, StateCancelled, "", StateQueued)
+}
+
+func (s *Store) Message(ctx context.Context, id string) (*Message, error) {
+	var m Message
+	var body string
+	var created int64
+	err := s.DB.QueryRowContext(ctx, `SELECT id, thread_id, kind, from_kind, from_id, body, COALESCE(idem_key, ''), created_at FROM mailbox_messages WHERE id = ?`, id).
+		Scan(&m.ID, &m.ThreadID, &m.Kind, &m.FromKind, &m.FromID, &body, &m.IdemKey, &created)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	m.Body, m.CreatedAt = json.RawMessage(body), time.Unix(created, 0)
+	return &m, nil
+}
+
+// RunningLanes reports which of lanes have a running delivery.
+func (s *Store) RunningLanes(ctx context.Context, lanes []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if len(lanes) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(lanes))
+	for i, l := range lanes {
+		args[i] = l
+	}
+	rows, err := s.DB.QueryContext(ctx, `SELECT DISTINCT lane FROM mailbox_deliveries WHERE state = 'running' AND lane IN (`+strings.TrimSuffix(strings.Repeat("?,", len(args)), ",")+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var l string
+		if err := rows.Scan(&l); err != nil {
+			return nil, err
+		}
+		out[l] = true
+	}
+	return out, rows.Err()
+}

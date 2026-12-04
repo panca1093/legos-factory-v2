@@ -130,3 +130,28 @@ func (a *Approvals) Thread(ctx context.Context, threadID string) ([]Approval, er
 	}
 	return out, rows.Err()
 }
+
+func (a *Approvals) PendingByPersona(ctx context.Context, personaIDs []string) (map[string]int, error) {
+	out := map[string]int{}
+	if len(personaIDs) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(personaIDs))
+	for i, id := range personaIDs {
+		args[i] = id
+	}
+	rows, err := a.DB.QueryContext(ctx, `SELECT persona_id, COUNT(*) FROM approvals WHERE state = 'pending' AND persona_id IN (`+strings.TrimSuffix(strings.Repeat("?,", len(args)), ",")+`) GROUP BY persona_id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var n int
+		if err := rows.Scan(&id, &n); err != nil {
+			return nil, err
+		}
+		out[id] = n
+	}
+	return out, rows.Err()
+}

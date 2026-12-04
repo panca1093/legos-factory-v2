@@ -21,6 +21,8 @@ import (
 	httpapi "legos-factory/backend/internal/http"
 	"legos-factory/backend/internal/integration"
 	"legos-factory/backend/internal/kb"
+	"legos-factory/backend/internal/gate"
+	"legos-factory/backend/internal/mailbox"
 	"legos-factory/backend/internal/model"
 	"legos-factory/backend/internal/sandbox"
 	"legos-factory/backend/internal/scheduler"
@@ -380,7 +382,9 @@ func Build(cfg *model.Config, log *slog.Logger) (*App, error) {
 		},
 		RepoFacts: factory.RepoFacts,
 	}
-	personas := &usecase.Personas{Store: &store.PersonaRepo{DB: db}, Agents: agents}
+	mail, approvals := &mailbox.Store{DB: db}, &gate.Approvals{DB: db}
+	srv.Chat.Mail, srv.Chat.Gate = mail, approvals
+	personas := &usecase.Personas{Store: &store.PersonaRepo{DB: db}, Agents: agents, Lanes: mail, Approvals: approvals}
 	srv.Personas, srv.Chat.Personas = personas, personas
 	if acpMode {
 		srv.Chat.PersonaRunner = func(ctx context.Context, userID, id string) (usecase.Harness, []string, []string, error) {
@@ -532,6 +536,13 @@ func (a *App) Start(ctx context.Context) error {
 		if err := a.Server.Reviews.Recover(ctx); err != nil {
 			return err
 		}
+	}
+	if a.Server.Chat != nil && a.Server.Chat.Mail != nil {
+		n, err := a.Server.Chat.Mail.Reconcile(ctx)
+		if err != nil {
+			return err
+		}
+		a.log.Info("chat deliveries interrupted by a restart", "count", n)
 	}
 	if a.Server.Chat != nil {
 		if err := a.Server.Chat.CollectFiles(ctx); err != nil {

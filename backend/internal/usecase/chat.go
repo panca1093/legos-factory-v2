@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"legos-factory/backend/internal/gate"
 	"legos-factory/backend/internal/model"
 )
 
@@ -94,6 +95,9 @@ type Chat struct {
 	Served func(ctx context.Context, userID, modelRef string) (served, host string)
 	// Account names the account serving a user's chat role, for usage records. nil records no account.
 	Account func(ctx context.Context, userID string) RunAccount
+	// Mail and Gate, when set, run every turn through the mailbox and hold changes that need the user; nil keeps the plain chat.
+	Mail MailStore
+	Gate ApprovalStore
 	// Personas, when set, lets a chat be answered by one of the user's agents.
 	Personas interface {
 		List(ctx context.Context, u *model.User) ([]model.Persona, error)
@@ -125,7 +129,7 @@ type Chat struct {
 	perms    map[string]chatPerm            // pending permission requests by id
 	allowAll map[string]map[string]struct{} // chat id → mcp__server__tool the user allowed for the rest of the chat
 
-	lmu    sync.Mutex // the model-list cache, never held while fetching
+	lmu    sync.Mutex              // the model-list cache, never held while fetching
 	listed map[string]listedModels // by chat owner: each user's account offers its own models
 }
 
@@ -172,20 +176,24 @@ type ChatSend struct {
 // the project's code, "delta" and "step" as the reply streams, "permission" and "permission_resolved"
 // around a writing tool call that needs the user's approval, then exactly one of "done" or "error".
 type ChatEvent struct {
-	Kind      string
-	Text      string
-	Message   *model.ChatMessage
-	Error     string
-	ProjectID string            // repo
-	SHA       string            // repo
-	Tools     []model.AgentTool // step
-	ReqID     string            // permission, permission_resolved
-	Server    string            // permission
-	Tool      string            // permission
-	Input     string            // permission: the call's input as JSON, cut to maxPermissionInput bytes
-	Outcome   string            // permission_resolved: allowed, denied or expired
-	PersonaID string            // route
-	Reason    string            // route: picked, thread, greeting order or only agent
+	Kind         string
+	Text         string
+	Message      *model.ChatMessage
+	Error        string
+	ProjectID    string            // repo
+	SHA          string            // repo
+	Tools        []model.AgentTool // step
+	ReqID        string            // permission, permission_resolved
+	Server       string            // permission
+	Tool         string            // permission
+	Input        string            // permission: the call's input as JSON, cut to maxPermissionInput bytes
+	Outcome      string            // permission_resolved: allowed, denied or expired
+	PersonaID    string            // route
+	Reason       string            // route: picked, thread, greeting order or only agent; permission: why the gate held the call
+	Classes      []string          // step: the gate's class of each tool, parallel to Tools
+	ApprovalID   string            // permission: set when the call is held as an approval
+	Action       string            // permission: the exact action, for the approval card
+	TaintSources []string          // permission: outside content the turn has read
 }
 
 func (c *Chat) Create(ctx context.Context, u *model.User, title, projectID, modelRef string) (*model.Chat, error) {
@@ -385,12 +393,12 @@ func (c *Chat) AnswerPermission(ctx context.Context, u *model.User, chatID, reqI
 }
 
 // askUser parks a writing tool call until the user answers, the turn ends, or permissionWait passes; only an explicit allow lets it run.
-func (c *Chat) askUser(ctx, turn context.Context, gone <-chan struct{}, chatID string, req model.PermissionRequest, announced func(), emit func(ChatEvent)) bool {
+func (c *Chat) askUser(ctx, turn context.Context, gone <-chan struct{}, chatID string, req model.PermissionRequest, announced func(), emit func(ChatEvent), held *heldCall) bool {
 	name := mcpToolName(req.Server, req.Tool)
 	c.mu.Lock()
 	_, always := c.allowAll[chatID][name]
 	c.mu.Unlock()
-	if always {
+	if always && held == nil {
 		return true
 	}
 	idb := make([]byte, 8)
@@ -406,8 +414,27 @@ func (c *Chat) askUser(ctx, turn context.Context, gone <-chan struct{}, chatID s
 	c.perms[id] = p
 	c.mu.Unlock()
 	input, _ := json.Marshal(req.Input)
+	ev := ChatEvent{Kind: "permission", ReqID: id, Server: req.Server, Tool: req.Tool, Input: truncateBytes(string(input), maxPermissionInput)}
+	if held != nil {
+		sources := held.g.snapshot().Sources
+		ap := &gate.Approval{ID: id, DeliveryID: held.g.delivery.ID, ThreadID: chatID, PersonaID: held.g.persona.ID,
+			Action: gate.Action(req.Server, req.Tool, req.Input), Server: req.Server, Tool: req.Tool, Input: ev.Input,
+			Class: held.class, Reason: held.reason, TaintSources: sources}
+		bg := context.WithoutCancel(turn)
+		if err := c.Gate.Create(bg, ap); err != nil {
+			c.mu.Lock()
+			delete(c.perms, id)
+			c.mu.Unlock()
+			return false
+		}
+		_ = c.Mail.Hold(bg, held.g.delivery.ID)
+		ev.ApprovalID, ev.Action, ev.Reason, ev.TaintSources = id, ap.Action, held.reason, sources
+		if ev.TaintSources == nil {
+			ev.TaintSources = []string{}
+		}
+	}
 	announced()
-	emit(ChatEvent{Kind: "permission", ReqID: id, Server: req.Server, Tool: req.Tool, Input: truncateBytes(string(input), maxPermissionInput)})
+	emit(ev)
 
 	timer := time.NewTimer(permissionWait)
 	defer timer.Stop()
@@ -429,7 +456,7 @@ func (c *Chat) askUser(ctx, turn context.Context, gone <-chan struct{}, chatID s
 		}
 	}
 	allowed := decision == "allow" || decision == "allow_all"
-	if decision == "allow_all" && req.Server != model.RepoToolServer { // shell and edits are approved one call at a time
+	if decision == "allow_all" && req.Server != model.RepoToolServer && held == nil { // shell and edits are approved one call at a time
 		c.mu.Lock()
 		if c.allowAll == nil {
 			c.allowAll = map[string]map[string]struct{}{}
@@ -446,6 +473,18 @@ func (c *Chat) askUser(ctx, turn context.Context, gone <-chan struct{}, chatID s
 		outcome = "allowed"
 	case decision == "deny":
 		outcome = "denied"
+	}
+	if held != nil {
+		bg := context.WithoutCancel(turn)
+		if outcome == "expired" {
+			_ = c.Gate.Expire(bg, id)
+		} else {
+			_ = c.Gate.Decide(bg, id, allowed)
+		}
+		_ = c.Mail.Resume(bg, held.g.delivery.ID)
+		if allowed && gate.IsChange(held.class) {
+			_ = c.Mail.MarkActed(bg, held.g.delivery.ID)
+		}
 	}
 	emit(ChatEvent{Kind: "permission_resolved", ReqID: id, Outcome: outcome})
 	return allowed
@@ -665,6 +704,26 @@ func (c *Chat) Send(ctx context.Context, u *model.User, id string, in ChatSend, 
 	gone := ctx.Done() // the caller left; a pending ask ends, the turn itself keeps running
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), chatTurnTimeout)
 	defer cancel()
+	var g *turnGate
+	delivErr := errors.New("turn did not finish")
+	if c.Mail != nil {
+		d, dup, err := c.beginDelivery(ctx, u, id, in, persona)
+		if err != nil {
+			return err
+		}
+		if dup != nil {
+			emit(ChatEvent{Kind: "duplicate", Outcome: string(dup.State)})
+			return nil
+		}
+		g = &turnGate{delivery: d, persona: persona}
+		defer func() {
+			if delivErr == nil {
+				_ = c.Mail.Complete(ctx, d.ID)
+			} else {
+				_ = c.Mail.Fail(ctx, d.ID, delivErr.Error())
+			}
+		}()
+	}
 	history, err := c.Store.Messages(ctx, id)
 	if err != nil {
 		return err
@@ -721,7 +780,9 @@ func (c *Chat) Send(ctx context.Context, u *model.User, id string, in ChatSend, 
 		personaID = persona.ID
 		send(ChatEvent{Kind: "route", PersonaID: persona.ID, Reason: reason})
 		if c.PersonaAccount != nil {
-			acctFn = func(ctx context.Context, userID string) RunAccount { return c.PersonaAccount(ctx, userID, persona.Harness) }
+			acctFn = func(ctx context.Context, userID string) RunAccount {
+				return c.PersonaAccount(ctx, userID, persona.Harness)
+			}
 		}
 	}
 	var acct RunAccount
@@ -736,7 +797,8 @@ func (c *Chat) Send(ctx context.Context, u *model.User, id string, in ChatSend, 
 		}
 		streamed.WriteString(t)
 		emit(ChatEvent{Kind: "delta", Text: t})
-	}, send)
+	}, send, g)
+	delivErr = err
 	_ = c.Store.Touch(ctx, id)
 	if c.Usage != nil && (res.TokensIn != 0 || res.TokensOut != 0 || res.CostMicros != 0) {
 		provider, modelID := SplitModelRef(c.resolve(ctx, tch))
@@ -797,6 +859,7 @@ func (c *Chat) Send(ctx context.Context, u *model.User, id string, in ChatSend, 
 	am.Content = res.Text
 	if err := c.Store.AddMessage(ctx, am); err != nil {
 		am.Error = "reply could not be saved: " + err.Error()
+		delivErr = err
 		finish(ChatEvent{Kind: "error", Message: am, Error: am.Error})
 		return nil
 	}
@@ -841,7 +904,7 @@ func (c *Chat) otherKeeps(ch *model.Chat) bool {
 }
 
 // answer runs one turn; emit (guarded like onText) receives the "repo" and "step" events.
-func (c *Chat) answer(ctx context.Context, gone <-chan struct{}, ch *model.Chat, persona *model.Persona, history []model.ChatMessage, turn string, files []model.AgentAttachment, onText func(string), emit func(ChatEvent)) (model.AgentResult, *turnInfo, error) {
+func (c *Chat) answer(ctx context.Context, gone <-chan struct{}, ch *model.Chat, persona *model.Persona, history []model.ChatMessage, turn string, files []model.AgentAttachment, onText func(string), emit func(ChatEvent), g *turnGate) (model.AgentResult, *turnInfo, error) {
 	info := &turnInfo{}
 	for _, f := range files {
 		info.attachBytes += len(f.Data)
@@ -866,13 +929,27 @@ func (c *Chat) answer(ctx context.Context, gone <-chan struct{}, ch *model.Chat,
 	req.OnStep = func(s model.AgentStep) {
 		announced()
 		info.countCalls(s.Tools)
-		emit(ChatEvent{Kind: "step", Tools: s.Tools})
+		ev := ChatEvent{Kind: "step", Tools: s.Tools}
+		if g != nil {
+			ev.Classes = c.observeStep(ctx, g, s.Tools)
+		}
+		emit(ev)
 	}
 	req.OnPermission = func(hctx context.Context, p model.PermissionRequest) bool {
 		if p.Server == model.RepoToolServer && repoShellReadOnly(p) {
 			return true
 		}
-		return c.askUser(hctx, ctx, gone, ch.ID, p, announced, emit)
+		switch {
+		case g == nil:
+			return c.askUser(hctx, ctx, gone, ch.ID, p, announced, emit, nil)
+		case g.persona == nil:
+			ok := c.askUser(hctx, ctx, gone, ch.ID, p, announced, emit, nil)
+			if ok && gate.IsChange(gate.Classify(p.Server, p.Tool, p.Input)) {
+				_ = c.Mail.MarkActed(context.WithoutCancel(ctx), g.delivery.ID)
+			}
+			return ok
+		}
+		return c.gatedPermission(hctx, ctx, gone, ch.ID, g, p, announced, emit)
 	}
 	h, env, args := c.Harness, []string(nil), []string(nil)
 	if c.Runner != nil {
