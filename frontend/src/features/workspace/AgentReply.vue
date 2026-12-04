@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
 import {
   Check,
   ChevronRight,
@@ -12,6 +12,7 @@ import type { ChatMessage } from "../../stores/chats";
 import type { ChatPermissionDecision } from "../../types/api";
 import type { Persona } from "../../types/workspace";
 import { renderMarkdownCached } from "../chats/chatUtils";
+import { enhance } from "../chats/richBlocks";
 import HeldApproval from "./HeldApproval.vue";
 import { usePersonas } from "../../stores/personas";
 import {
@@ -36,6 +37,15 @@ defineEmits<{
 }>();
 
 const personas = usePersonas();
+const md = ref<HTMLElement>();
+// Diagrams and column grips are added once the reply stops streaming, so a half-written block never flickers.
+watch(
+  () => [props.message.pending, props.message.content, md.value] as const,
+  ([pending]) => {
+    if (!pending) enhance(md.value);
+  },
+  { flush: "post", immediate: true },
+);
 const steps = computed(() => props.message.steps ?? []);
 const summary = computed(() => workSummary(steps.value));
 const pr = computed(() => pullRequestLink(props.message.content));
@@ -119,6 +129,7 @@ const waiting = computed(
       </details>
       <div v-if="message.content" class="lg-reply">
         <div
+          ref="md"
           class="md"
           v-html="
             renderMarkdownCached(chatId + ':' + message.id, message.content)
