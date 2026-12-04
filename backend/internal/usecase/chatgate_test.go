@@ -25,7 +25,7 @@ type gateScript struct {
 	calls   []scriptedCall
 	release chan struct{}
 	starts  int
-	done    chan string
+	dones   map[string]chan string
 }
 
 func (*gateScript) Name() string                         { return "script" }
@@ -33,8 +33,13 @@ func (*gateScript) Cancel(context.Context, string) error { return nil }
 func (h *gateScript) Start(_ context.Context, req model.AgentRequest) (model.AgentSession, error) {
 	h.mu.Lock()
 	h.starts++
+	id := "s" + string(rune('0'+h.starts))
+	done := make(chan string, 1)
+	if h.dones == nil {
+		h.dones = map[string]chan string{}
+	}
+	h.dones[id] = done
 	h.mu.Unlock()
-	h.done = make(chan string, 1)
 	go func() {
 		var out []string
 		for _, c := range h.calls {
@@ -52,13 +57,16 @@ func (h *gateScript) Start(_ context.Context, req model.AgentRequest) (model.Age
 		if h.release != nil {
 			<-h.release
 		}
-		h.done <- strings.Join(out, ",")
+		done <- strings.Join(out, ",")
 	}()
-	return idSession("s1"), nil
+	return idSession(id), nil
 }
-func (h *gateScript) Result(ctx context.Context, _ string) (model.AgentResult, error) {
+func (h *gateScript) Result(ctx context.Context, id string) (model.AgentResult, error) {
+	h.mu.Lock()
+	done := h.dones[id]
+	h.mu.Unlock()
 	select {
-	case s := <-h.done:
+	case s := <-done:
 		return model.AgentResult{Text: s}, nil
 	case <-ctx.Done():
 		return model.AgentResult{}, ctx.Err()
@@ -292,7 +300,7 @@ func TestGateNoPersonaKeepsAskAlways(t *testing.T) {
 	_ = g.chat.AnswerPermission(context.Background(), g.ana, g.chatI, ask.ReqID, "allow")
 	lt.finish(t)
 	d := g.delivery(t)
-	if d.Lane != "agent:legacy" || d.State != mailbox.StateDone || !d.Acted {
+	if d.Lane != "chat:"+g.chatI || d.State != mailbox.StateDone || !d.Acted {
 		t.Fatalf("delivery: %+v", d)
 	}
 	if aps, _ := g.appr.Thread(context.Background(), g.chatI); len(aps) != 0 {
@@ -316,21 +324,116 @@ func TestGateDuplicateIdemKeyRunsOnce(t *testing.T) {
 	}
 }
 
-func TestGateBusyLaneIsBusyChat(t *testing.T) {
+func (g *gateRig) runsBeside(t *testing.T, h *gateScript, lt *liveTurn, in ChatSend) {
+	t.Helper()
+	ch2, _ := g.chat.Create(context.Background(), g.ana, "", "", "")
+	done := make(chan error, 1)
+	go func() {
+		done <- g.chat.Send(context.Background(), g.ana, ch2.ID, in, func(ChatEvent) {})
+	}()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if ds, _ := g.mail.Thread(context.Background(), ch2.ID); len(ds) == 1 && ds[0].State == mailbox.StateRunning {
+			close(h.release)
+			lt.finish(t)
+			if err := <-done; err != nil {
+				t.Fatalf("second chat: %v", err)
+			}
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("second chat never ran beside the first")
+}
+
+func TestGateSamePersonaTwoThreadsRunSameThreadIsBusy(t *testing.T) {
 	h := &gateScript{release: make(chan struct{})}
 	g, _ := newGateRig(t, h, "full")
 	lt := g.start("first", "")
 	lt.wait(t, "route")
-	ch2, _ := g.chat.Create(context.Background(), g.ana, "", "", "")
-	err := g.chat.Send(context.Background(), g.ana, ch2.ID, ChatSend{Content: "second"}, func(ChatEvent) {})
-	if !errors.Is(err, ErrChatBusy) {
-		t.Fatalf("second chat on a busy lane: %v", err)
+	if err := g.chat.Send(context.Background(), g.ana, g.chatI, ChatSend{Content: "again"}, func(ChatEvent) {}); !errors.Is(err, ErrChatBusy) {
+		t.Fatalf("same thread twice: %v", err)
 	}
-	if ds, _ := g.mail.Thread(context.Background(), ch2.ID); len(ds) != 1 || ds[0].State != mailbox.StateCancelled {
-		t.Fatalf("refused delivery must be cancelled: %+v", ds)
+	g.runsBeside(t, h, lt, ChatSend{Content: "second"})
+}
+
+func TestGateNoPersonaChatsDoNotShareALane(t *testing.T) {
+	h := &gateScript{release: make(chan struct{})}
+	g, _ := newGateRig(t, h, "")
+	lt := g.start("first", "")
+	lt.wait(t, "user_message")
+	g.runsBeside(t, h, lt, ChatSend{Content: "second"})
+}
+
+func TestGateTimedOutTurnStillFreesTheLane(t *testing.T) {
+	old := chatTurnTimeout
+	chatTurnTimeout = 150 * time.Millisecond
+	t.Cleanup(func() { chatTurnTimeout = old })
+	g, _ := newGateRig(t, &gateScript{release: make(chan struct{})}, "full")
+	g.start("stuck", "").finish(t)
+	if d := g.delivery(t); d.State != mailbox.StateFailed {
+		t.Fatalf("a timed-out delivery must be failed, got %+v", d)
+	}
+}
+
+func TestGateRefusedSendLeavesChatUntouched(t *testing.T) {
+	ctx := context.Background()
+	g, _ := newGateRig(t, &gateScript{}, "full")
+	other := mkPersona(t, g.ps, g.ana, PersonaInput{Name: "Mo", Color: "brand", Soul: "s", Model: "anthropic/opus", Permission: "full"})
+	g.chat.Settings.(*store.SettingsRepo).Put(ctx, model.Settings{AllowedModels: []string{"anthropic/haiku"}})
+	err := g.chat.Send(ctx, g.ana, g.chatI, ChatSend{Content: "x", PersonaID: other.ID}, func(ChatEvent) {})
+	if !errors.Is(err, ErrInvalid) {
+		t.Fatalf("model not allowed: %v", err)
+	}
+	if ch, _ := g.chat.own(ctx, g.ana, g.chatI); ch.PersonaID != "" {
+		t.Fatalf("a refused send changed the chat's agent: %q", ch.PersonaID)
+	}
+	if ds, _ := g.mail.Thread(ctx, g.chatI); len(ds) != 0 {
+		t.Fatalf("a refused send left deliveries: %+v", ds)
+	}
+}
+
+func TestGateDuplicateBeatsBusyAndRetryRunsOnce(t *testing.T) {
+	ctx := context.Background()
+	h := &gateScript{release: make(chan struct{})}
+	g, p := newGateRig(t, h, "full")
+	lt := g.start("first", "k1")
+	lt.wait(t, "route")
+	var evs []ChatEvent
+	if err := g.chat.Send(ctx, g.ana, g.chatI, ChatSend{Content: "first", IdemKey: "k1"}, func(e ChatEvent) { evs = append(evs, e) }); err != nil || len(evs) != 1 || evs[0].Kind != "duplicate" || evs[0].Outcome != "running" {
+		t.Fatalf("resend while running: %v %+v", err, evs)
 	}
 	close(h.release)
 	lt.finish(t)
+
+	ds, _ := g.mail.Enqueue(ctx, mailbox.Message{ThreadID: g.chatI, Kind: mailbox.KindQuestion, FromKind: "user", Body: []byte(`{"text":"redo"}`)},
+		[]mailbox.Target{{Lane: "agent:old", ToID: p.ID, Origin: "user"}}, nil)
+	if _, err := g.mail.Claim(ctx, "agent:old"); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = g.mail.Reconcile(ctx)
+	if err := g.chat.Retry(ctx, g.ana, g.chatI, ds[0].ID, func(ChatEvent) {}); err != nil {
+		t.Fatal(err)
+	}
+	evs = nil
+	if err := g.chat.Retry(ctx, g.ana, g.chatI, ds[0].ID, func(e ChatEvent) { evs = append(evs, e) }); err != nil || len(evs) != 1 || evs[0].Kind != "duplicate" {
+		t.Fatalf("second retry: %v %+v", err, evs)
+	}
+}
+
+func TestExpireAllPendingAtStartup(t *testing.T) {
+	ctx := context.Background()
+	g, _ := newGateRig(t, &gateScript{}, "full")
+	ap := &gate.Approval{DeliveryID: "d", ThreadID: g.chatI, Action: "a", Server: "s", Tool: "t", Class: gate.ClassShell}
+	if err := g.appr.Create(ctx, ap); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := g.appr.ExpireAllPending(ctx); err != nil || n != 1 {
+		t.Fatalf("expire: %d %v", n, err)
+	}
+	if aps, _ := g.appr.Thread(ctx, g.chatI); len(aps) != 1 || aps[0].State != "expired" {
+		t.Fatalf("approvals: %+v", aps)
+	}
 }
 
 func TestGateReconcileAndRetry(t *testing.T) {

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -13,8 +14,6 @@ import (
 	"legos-factory/backend/internal/mailbox"
 	"legos-factory/backend/internal/model"
 )
-
-const legacyLane = "agent:legacy"
 
 // turnGate is one turn's view of the gate: its delivery, the agent's permission level and what the turn has read from outside.
 type turnGate struct {
@@ -49,11 +48,11 @@ func newMessageID() string {
 	return "msg_" + hex.EncodeToString(b)
 }
 
-// beginDelivery queues the user's message for the agent's lane and claims it. dup is the existing delivery when the idem key was already used; d is nil then.
+// beginDelivery stores the user's message and starts its delivery in the chat's lane; dup is the existing delivery when the idem key was already used, d is nil then.
 func (c *Chat) beginDelivery(ctx context.Context, u *model.User, chatID string, in ChatSend, persona *model.Persona) (d, dup *mailbox.Delivery, err error) {
-	lane, toID := legacyLane, ""
+	lane, toID := "chat:"+chatID, ""
 	if persona != nil {
-		lane, toID = mailbox.AgentLane(persona.ID), persona.ID
+		lane, toID = mailbox.AgentLane(persona.ID)+":"+chatID, persona.ID
 	}
 	idem := in.IdemKey
 	if idem == "" {
@@ -61,22 +60,11 @@ func (c *Chat) beginDelivery(ctx context.Context, u *model.User, chatID string, 
 	}
 	body, _ := json.Marshal(mailbox.Question{Text: strings.TrimSpace(in.Content)})
 	msg := mailbox.Message{ID: newMessageID(), ThreadID: chatID, Kind: mailbox.KindQuestion, FromKind: "user", FromID: u.ID, Body: body, IdemKey: idem}
-	ds, err := c.Mail.Enqueue(ctx, msg, []mailbox.Target{{Lane: lane, ToID: toID, Origin: "user"}}, nil)
-	if err != nil {
-		return nil, nil, err
+	d, dup, err = c.Mail.EnqueueRunning(ctx, msg, mailbox.Target{Lane: lane, ToID: toID, Origin: "user"})
+	if errors.Is(err, mailbox.ErrLaneBusy) {
+		err = ErrChatBusy
 	}
-	if ds[0].MessageID != msg.ID {
-		return nil, &ds[0], nil
-	}
-	claimed, err := c.Mail.Claim(ctx, lane)
-	if err != nil || claimed == nil || claimed.ID != ds[0].ID {
-		_ = c.Mail.Cancel(ctx, ds[0].ID)
-		if err == nil {
-			err = ErrChatBusy
-		}
-		return nil, nil, err
-	}
-	return claimed, nil, nil
+	return d, dup, err
 }
 
 // stepCall guesses the call behind a step: the harness reports a title and target, not the input.
@@ -201,7 +189,7 @@ func (c *Chat) Retry(ctx context.Context, u *model.User, chatID, deliveryID stri
 		if err := json.Unmarshal(m.Body, &q); err != nil {
 			return err
 		}
-		return c.Send(ctx, u, chatID, ChatSend{Content: q.Text, PersonaID: d.ToID}, emit)
+		return c.Send(ctx, u, chatID, ChatSend{Content: q.Text, PersonaID: d.ToID, IdemKey: "retry:" + d.ID}, emit)
 	}
 	return fmt.Errorf("%w: delivery not found", model.ErrChatNotFound)
 }

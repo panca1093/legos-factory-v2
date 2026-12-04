@@ -81,7 +81,7 @@ func TestPersonaAPI(t *testing.T) {
 		t.Fatalf("harnesses: %d %v %s", code, err, out)
 	}
 	if hs[0]["id"] != "claude" || hs[0]["state"] != "signed_out" || hs[0]["installed"] != true || hs[0]["signed_in"] != false ||
-		hs[0]["models_known"] != false || hs[0]["cli"] != "claude" || strings.Join(toStrings(hs[0]["used_by"]), ",") != "Kai" {
+		hs[0]["models_known"] != false || hs[0]["cli"] != "claude" || hs[0]["login_cmd"] != "claude auth login" || strings.Join(toStrings(hs[0]["used_by"]), ",") != "Kai" {
 		t.Fatalf("claude harness: %v", hs[0])
 	}
 

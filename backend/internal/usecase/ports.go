@@ -309,6 +309,8 @@ type CodeFactStore interface {
 // MailStore is the mailbox as a chat turn uses it.
 type MailStore interface {
 	Enqueue(ctx context.Context, m mailbox.Message, targets []mailbox.Target, cause *mailbox.Delivery) ([]mailbox.Delivery, error)
+	EnqueueRunning(ctx context.Context, m mailbox.Message, t mailbox.Target) (d, dup *mailbox.Delivery, err error)
+	ByIdem(ctx context.Context, threadID, key string) (*mailbox.Delivery, error)
 	Claim(ctx context.Context, lane string) (*mailbox.Delivery, error)
 	Cancel(ctx context.Context, id string) error
 	MarkActed(ctx context.Context, id string) error
@@ -328,13 +330,14 @@ type ApprovalStore interface {
 	Create(ctx context.Context, ap *gate.Approval) error
 	Decide(ctx context.Context, id string, approved bool) error
 	Expire(ctx context.Context, id string) error
+	ExpireAllPending(ctx context.Context) (int, error)
 	PendingByThread(ctx context.Context, threadIDs []string) (map[string]int, error)
 	PendingByPersona(ctx context.Context, personaIDs []string) (map[string]int, error)
 	Thread(ctx context.Context, threadID string) ([]gate.Approval, error)
 }
 
 type PersonaLanes interface {
-	RunningLanes(ctx context.Context, lanes []string) (map[string]bool, error)
+	RunningTo(ctx context.Context, toIDs []string) (map[string]bool, error)
 }
 
 type PersonaApprovals interface {

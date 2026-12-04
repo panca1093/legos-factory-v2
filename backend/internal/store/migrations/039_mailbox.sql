@@ -6,7 +6,7 @@ CREATE TABLE mailbox_messages (
     from_kind  TEXT NOT NULL,
     from_id    TEXT NOT NULL DEFAULT '',
     body       TEXT NOT NULL,
-    idem_key   TEXT UNIQUE,
+    idem_key   TEXT,
     created_at INTEGER NOT NULL
 );
 
@@ -29,6 +29,7 @@ CREATE TABLE mailbox_deliveries (
     created_at    INTEGER NOT NULL,
     updated_at    INTEGER NOT NULL
 );
+CREATE UNIQUE INDEX idx_mailbox_messages_idem ON mailbox_messages(thread_id, idem_key);
 CREATE INDEX idx_mailbox_deliveries_lane ON mailbox_deliveries(lane, state, created_at);
 CREATE INDEX idx_mailbox_deliveries_thread ON mailbox_deliveries(thread_id);
 

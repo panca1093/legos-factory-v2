@@ -29,7 +29,7 @@ func TestChatMailboxAPI(t *testing.T) {
 		t.Fatalf("send: %d %s", code, body)
 	}
 	code, body := chatDo(srv, "ana", "POST", base+"/messages", `{"content":"hello","idem_key":"k1"}`)
-	if code != 200 || strings.Contains(body, "event:") || !strings.Contains(body, `"duplicate":true`) || !strings.Contains(body, `"state":"done"`) {
+	if code != 200 || !strings.HasPrefix(body, "event: duplicate\n") || !strings.Contains(body, `"state":"done"`) || strings.Contains(body, "event: done") {
 		t.Fatalf("duplicate send: %d %s", code, body)
 	}
 
@@ -38,7 +38,7 @@ func TestChatMailboxAPI(t *testing.T) {
 		Deliveries []map[string]any `json:"deliveries"`
 	}
 	_ = json.Unmarshal([]byte(body), &ds)
-	if code != 200 || len(ds.Deliveries) != 1 || ds.Deliveries[0]["kind"] != "question" || ds.Deliveries[0]["state"] != "done" || ds.Deliveries[0]["lane"] != "agent:legacy" || ds.Deliveries[0]["taint_sources"] == nil {
+	if code != 200 || len(ds.Deliveries) != 1 || ds.Deliveries[0]["kind"] != "question" || ds.Deliveries[0]["state"] != "done" || ds.Deliveries[0]["lane"] != "chat:"+id || ds.Deliveries[0]["taint_sources"] == nil {
 		t.Fatalf("deliveries: %d %s", code, body)
 	}
 	if code, body = chatDo(srv, "ana", "GET", base+"/approvals", ""); code != 200 || body != "{\"approvals\":[]}\n" {

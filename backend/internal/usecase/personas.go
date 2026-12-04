@@ -11,7 +11,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"legos-factory/backend/internal/mailbox"
 	"legos-factory/backend/internal/model"
 )
 
@@ -43,28 +42,28 @@ type Personas struct {
 	Approvals PersonaApprovals
 }
 
-// markActivity sets working for an agent whose lane has a running delivery and waiting for one with a pending approval.
+// markActivity sets working for an agent with a running delivery and waiting for one with a pending approval.
 func (s *Personas) markActivity(ctx context.Context, ps []*model.Persona) {
 	if len(ps) == 0 {
 		return
 	}
-	ids, lanes := make([]string, len(ps)), make([]string, len(ps))
+	ids := make([]string, len(ps))
 	for i, p := range ps {
-		ids[i], lanes[i] = p.ID, mailbox.AgentLane(p.ID)
+		ids[i] = p.ID
 	}
 	var running map[string]bool
 	var pending map[string]int
 	if s.Lanes != nil {
-		running, _ = s.Lanes.RunningLanes(ctx, lanes)
+		running, _ = s.Lanes.RunningTo(ctx, ids)
 	}
 	if s.Approvals != nil {
 		pending, _ = s.Approvals.PendingByPersona(ctx, ids)
 	}
-	for i, p := range ps {
+	for _, p := range ps {
 		switch {
 		case pending[p.ID] > 0:
 			p.Status = "waiting"
-		case running[lanes[i]]:
+		case running[p.ID]:
 			p.Status = "working"
 		}
 	}
@@ -253,6 +252,7 @@ type HarnessInfo struct {
 	SignedIn    bool     `json:"signed_in"`
 	State       string   `json:"state"` // signed_in | signed_out | missing
 	ModelsKnown bool     `json:"models_known"`
+	LoginCmd    string   `json:"login_cmd,omitempty"`
 	UsedBy      []string `json:"used_by"`
 }
 
@@ -265,7 +265,7 @@ func (s *Personas) Harnesses(ctx context.Context, u *model.User) ([]HarnessInfo,
 	out := make([]HarnessInfo, len(AgentSpecs))
 	var wg sync.WaitGroup
 	for i, spec := range AgentSpecs {
-		out[i] = HarnessInfo{ID: spec.ID, Name: spec.Name, CLI: spec.statusCmd[0], State: "missing", UsedBy: []string{}}
+		out[i] = HarnessInfo{ID: spec.ID, Name: spec.Name, CLI: spec.statusCmd[0], LoginCmd: strings.Join(spec.loginCmd, " "), State: "missing", UsedBy: []string{}}
 		for _, p := range ps {
 			if p.Harness == spec.ID {
 				out[i].UsedBy = append(out[i].UsedBy, p.Name)

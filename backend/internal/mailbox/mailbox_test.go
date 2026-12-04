@@ -403,3 +403,77 @@ func TestThreadOldestFirst(t *testing.T) {
 		t.Fatalf("%v %+v", err, ds)
 	}
 }
+
+func TestEnqueueRunningConcurrentOneWins(t *testing.T) {
+	s, ctx := newStore(t), context.Background()
+	var wg sync.WaitGroup
+	var won, busy atomic.Int32
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			d, _, err := s.EnqueueRunning(ctx, question("t", fmt.Sprintf("k%d", i)), mailbox.Target{Lane: "chat:t", Origin: "user"})
+			switch {
+			case err == nil && d != nil && d.State == mailbox.StateRunning:
+				won.Add(1)
+			case errors.Is(err, mailbox.ErrLaneBusy):
+				busy.Add(1)
+			default:
+				t.Errorf("unexpected: %v %v", d, err)
+			}
+		}()
+	}
+	wg.Wait()
+	if won.Load() != 1 || busy.Load() != 15 || count(t, s, "mailbox_messages") != 1 || count(t, s, "mailbox_deliveries") != 1 {
+		t.Fatalf("won=%d busy=%d msgs=%d deliveries=%d", won.Load(), busy.Load(), count(t, s, "mailbox_messages"), count(t, s, "mailbox_deliveries"))
+	}
+}
+
+func TestEnqueueRunningHeldLaneIsBusyAndDuplicateWins(t *testing.T) {
+	s, ctx := newStore(t), context.Background()
+	d, _, err := s.EnqueueRunning(ctx, question("t", "k1"), mailbox.Target{Lane: "l", Origin: "user"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Hold(ctx, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.EnqueueRunning(ctx, question("t", "k2"), mailbox.Target{Lane: "l", Origin: "user"}); !errors.Is(err, mailbox.ErrLaneBusy) {
+		t.Fatalf("held lane: %v", err)
+	}
+	if _, dup, err := s.EnqueueRunning(ctx, question("t", "k1"), mailbox.Target{Lane: "l", Origin: "user"}); err != nil || dup == nil || dup.ID != d.ID {
+		t.Fatalf("duplicate before busy: %v %v", dup, err)
+	}
+	if got, err := s.ByIdem(ctx, "t", "k1"); err != nil || got == nil || got.ID != d.ID {
+		t.Fatalf("ByIdem: %v %v", got, err)
+	}
+	if got, _ := s.ByIdem(ctx, "other", "k1"); got != nil {
+		t.Fatalf("idem key is per thread: %v", got)
+	}
+	if count(t, s, "mailbox_messages") != 1 {
+		t.Fatalf("a refused send left rows: %d", count(t, s, "mailbox_messages"))
+	}
+}
+
+func TestIdemKeyIsPerThread(t *testing.T) {
+	s, ctx := newStore(t), context.Background()
+	for _, th := range []string{"t1", "t2"} {
+		if _, err := s.Enqueue(ctx, question(th, "same"), userTo("agent:a"), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if count(t, s, "mailbox_messages") != 2 {
+		t.Fatalf("messages: %d", count(t, s, "mailbox_messages"))
+	}
+}
+
+func TestRunningTo(t *testing.T) {
+	s, ctx := newStore(t), context.Background()
+	if _, _, err := s.EnqueueRunning(ctx, question("t", "k"), mailbox.Target{Lane: "agent:p1:t", ToID: "p1", Origin: "user"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.RunningTo(ctx, []string{"p1", "p2"})
+	if err != nil || !got["p1"] || got["p2"] {
+		t.Fatalf("%v %v", got, err)
+	}
+}

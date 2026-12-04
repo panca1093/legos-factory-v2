@@ -102,6 +102,7 @@ var (
 	ErrBackToSender   = errors.New("mailbox: question or handoff back to the sender")
 	ErrNotFound       = errors.New("mailbox: delivery not found")
 	ErrBadState       = errors.New("mailbox: delivery is not in a state that allows this")
+	ErrLaneBusy       = errors.New("mailbox: lane already has a running delivery")
 )
 
 type Store struct {
@@ -212,7 +213,7 @@ func (s *Store) Enqueue(ctx context.Context, m Message, targets []Target, cause 
 
 	if m.IdemKey != "" {
 		var id string
-		err := tx.QueryRowContext(ctx, `SELECT id FROM mailbox_messages WHERE idem_key = ?`, m.IdemKey).Scan(&id)
+		err := tx.QueryRowContext(ctx, `SELECT id FROM mailbox_messages WHERE thread_id = ? AND idem_key = ?`, m.ThreadID, m.IdemKey).Scan(&id)
 		if err == nil {
 			return queryDeliveries(ctx, tx, `d.message_id = ?`, id)
 		}
@@ -266,6 +267,76 @@ func (s *Store) Enqueue(ctx context.Context, m Message, targets []Target, cause 
 		return nil, err
 	}
 	return out, nil
+}
+
+// EnqueueRunning stores a user message and its delivery already running, in one transaction that fails with ErrLaneBusy and leaves nothing behind when the lane has a running or held delivery. A repeated idem key returns the earlier delivery as dup.
+func (s *Store) EnqueueRunning(ctx context.Context, m Message, t Target) (d, dup *Delivery, err error) {
+	if m.ThreadID == "" || !validBody(m.Kind, m.Body) {
+		return nil, nil, ErrInvalidMessage
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer tx.Rollback()
+	if m.IdemKey != "" {
+		if ds, err := s.byIdem(ctx, tx, m.ThreadID, m.IdemKey); err != nil || ds != nil {
+			return nil, ds, err
+		}
+	}
+	if m.ID == "" {
+		m.ID = s.newID()
+	}
+	idem := any(nil)
+	if m.IdemKey != "" {
+		idem = m.IdemKey
+	}
+	now, id := s.now().Unix(), s.newID()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO mailbox_messages(id, thread_id, kind, from_kind, from_id, body, idem_key, created_at) VALUES(?,?,?,?,?,?,?,?)`,
+		m.ID, m.ThreadID, string(m.Kind), m.FromKind, m.FromID, string(m.Body), idem, now); err != nil {
+		return nil, nil, err
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO mailbox_deliveries(id, message_id, thread_id, lane, to_id, origin, trust, hop, parent_id, state, created_at, updated_at)
+		SELECT ?,?,?,?,?,?,?,1,'','running',?,? WHERE NOT EXISTS (SELECT 1 FROM mailbox_deliveries WHERE lane = ? AND state IN ('running', 'held'))`,
+		id, m.ID, m.ThreadID, t.Lane, t.ToID, t.Origin, string(TrustOf(t.Origin)), now, now, t.Lane)
+	if err != nil {
+		return nil, nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, nil, ErrLaneBusy
+	}
+	ds, err := queryDeliveries(ctx, tx, `d.id = ?`, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, nil, err
+	}
+	return &ds[0], nil, nil
+}
+
+func (s *Store) byIdem(ctx context.Context, q interface {
+	queryer
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}, threadID, key string) (*Delivery, error) {
+	var mid string
+	err := q.QueryRowContext(ctx, `SELECT id FROM mailbox_messages WHERE thread_id = ? AND idem_key = ?`, threadID, key).Scan(&mid)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	ds, err := queryDeliveries(ctx, q, `d.message_id = ?`, mid)
+	if err != nil || len(ds) == 0 {
+		return nil, err
+	}
+	return &ds[0], nil
+}
+
+// ByIdem returns the delivery an earlier send with this key created, or nil.
+func (s *Store) ByIdem(ctx context.Context, threadID, key string) (*Delivery, error) {
+	return s.byIdem(ctx, s.DB, threadID, key)
 }
 
 // Claim is one guarded UPDATE, so concurrent callers cannot both win a lane. A held delivery still owns its lane, otherwise Resume would create a second running one.
@@ -409,6 +480,31 @@ func (s *Store) Message(ctx context.Context, id string) (*Message, error) {
 	}
 	m.Body, m.CreatedAt = json.RawMessage(body), time.Unix(created, 0)
 	return &m, nil
+}
+
+// RunningTo reports which of the agents have a running delivery in any lane.
+func (s *Store) RunningTo(ctx context.Context, toIDs []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if len(toIDs) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(toIDs))
+	for i, l := range toIDs {
+		args[i] = l
+	}
+	rows, err := s.DB.QueryContext(ctx, `SELECT DISTINCT to_id FROM mailbox_deliveries WHERE state = 'running' AND to_id IN (`+strings.TrimSuffix(strings.Repeat("?,", len(args)), ",")+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var l string
+		if err := rows.Scan(&l); err != nil {
+			return nil, err
+		}
+		out[l] = true
+	}
+	return out, rows.Err()
 }
 
 // RunningLanes reports which of lanes have a running delivery.

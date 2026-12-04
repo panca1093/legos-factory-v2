@@ -229,7 +229,7 @@ type chatStepTool struct {
 
 // handleChatSend answers the message as a server-sent event stream:
 // user_message, route (an agent answers), repo (a project chat), delta, step, permission and permission_resolved..., then done or error.
-// Failures before the message is stored are ordinary JSON errors. A repeated idem_key answers 200 with {"duplicate": true, "state": <delivery state>} and runs no turn.
+// Failures before the message is stored are ordinary JSON errors. A repeated idem_key answers one `duplicate` event {"state": <delivery state>} and closes the stream, running no turn.
 func (s *Server) handleChatSend(c echo.Context) error {
 	var in usecase.ChatSend
 	if err := c.Bind(&in); err != nil {
@@ -251,7 +251,7 @@ func (s *Server) streamTurn(c echo.Context, run func(emit func(usecase.ChatEvent
 		}
 		// a stalled client must not hold the agent's reader or the chat's busy flag
 		_ = rc.SetWriteDeadline(time.Now().Add(chatFrameTimeout))
-		if !started && ev.Kind != "duplicate" {
+		if !started {
 			started = true
 			res.Header().Set(echo.HeaderContentType, "text/event-stream")
 			res.Header().Set("Cache-Control", "no-cache")
@@ -261,9 +261,7 @@ func (s *Server) streamTurn(c echo.Context, run func(emit func(usecase.ChatEvent
 		payload := map[string]any{}
 		switch ev.Kind {
 		case "duplicate":
-			dead = true
-			_ = c.JSON(http.StatusOK, map[string]any{"duplicate": true, "state": ev.Outcome})
-			return
+			payload["state"] = ev.Outcome
 		case "delta":
 			payload["text"] = ev.Text
 		case "title":

@@ -26,7 +26,6 @@ const (
 	maxChatDoc       = 60 << 10
 	historyMessages  = 20
 	historyRunes     = 24000
-	chatTurnTimeout  = 10 * time.Minute
 	modelListTTL     = 5 * time.Minute
 	maxChatTurns     = 4
 	chatTurnEstimate = 50_000  // micros reserved per turn, as for a factory agent run
@@ -38,6 +37,8 @@ var ErrDraftFailed = errors.New("could not draft a work order from this chat")
 
 // permissionWait is how long a writing MCP tool call waits for the user before it is rejected.
 var permissionWait = 5 * time.Minute
+
+var chatTurnTimeout = 10 * time.Minute
 
 const maxPermissionInput = 4 << 10
 
@@ -641,6 +642,14 @@ func (c *Chat) Send(ctx context.Context, u *model.User, id string, in ChatSend, 
 	if c.Harness == nil {
 		return ErrChatUnavailable
 	}
+	if c.Mail != nil && in.IdemKey != "" {
+		if dup, err := c.Mail.ByIdem(ctx, id, in.IdemKey); err != nil {
+			return err
+		} else if dup != nil {
+			emit(ChatEvent{Kind: "duplicate", Outcome: string(dup.State)})
+			return nil
+		}
+	}
 	prompt, atts, err := c.compose(ctx, u, in)
 	if err != nil {
 		return err
@@ -663,12 +672,6 @@ func (c *Chat) Send(ctx context.Context, u *model.User, id string, in ChatSend, 
 	}
 	tch := ch // the chat as this turn runs it: an agent's model replaces the chat's
 	if persona != nil {
-		if persona.ID != ch.PersonaID {
-			if err := c.Store.SetPersona(ctx, id, persona.ID); err != nil {
-				return err
-			}
-			c.forget(id) // a kept session started with another soul
-		}
 		if persona.Model != "" {
 			cp := *ch
 			cp.Model = persona.Model
@@ -717,12 +720,19 @@ func (c *Chat) Send(ctx context.Context, u *model.User, id string, in ChatSend, 
 		}
 		g = &turnGate{delivery: d, persona: persona}
 		defer func() {
+			bg := context.WithoutCancel(ctx) // the turn's deadline must not strand the lane
 			if delivErr == nil {
-				_ = c.Mail.Complete(ctx, d.ID)
+				_ = c.Mail.Complete(bg, d.ID)
 			} else {
-				_ = c.Mail.Fail(ctx, d.ID, delivErr.Error())
+				_ = c.Mail.Fail(bg, d.ID, delivErr.Error())
 			}
 		}()
+	}
+	if persona != nil && persona.ID != ch.PersonaID {
+		if err := c.Store.SetPersona(ctx, id, persona.ID); err != nil {
+			return err
+		}
+		c.forget(id) // a kept session started with another soul
 	}
 	history, err := c.Store.Messages(ctx, id)
 	if err != nil {
@@ -960,7 +970,7 @@ func (c *Chat) answer(ctx context.Context, gone <-chan struct{}, ch *model.Chat,
 	}
 	soul, fingerprint := "", ""
 	if persona != nil {
-		soul, fingerprint = persona.Soul+"\n\n", persona.ID+"\x00"+persona.Model+"\x00"+persona.Soul
+		soul, fingerprint = persona.Soul+"\n\n", persona.ID+"\x00"+persona.Harness+"\x00"+persona.Model+"\x00"+persona.Soul
 		if c.PersonaRunner != nil {
 			var err error
 			if h, env, args, err = c.PersonaRunner(ctx, ch.UserID, persona.Harness); err != nil {
