@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"legos-factory/backend/internal/gate"
+	"legos-factory/backend/internal/hub"
 	"legos-factory/backend/internal/mailbox"
 	"legos-factory/backend/internal/model"
 )
@@ -118,11 +119,16 @@ func (c *Chat) taintDelivery(ctx context.Context, g *turnGate, src string) {
 
 // stepClass is the gate class of a step's tool; a hub tool uses its discovered read_only over the name rules.
 func (g *turnGate) stepClass(t model.AgentTool, server, name string, input map[string]any) gate.Class {
-	if ro, ok := g.hubRO[server+"__"+name]; ok && strings.HasPrefix(t.Name, "mcp__"+hubServerName+"__") {
-		if ro {
-			return gate.ClassOutsideRead
+	if hubName, ok := strings.CutPrefix(t.Name, "mcp__"+hubServerName+"__"); ok && g.hubRO != nil {
+		if hub.IsSkillTool(hubName) {
+			return gate.ClassRead
 		}
-		return gate.ClassOutsideWrite
+		if ro, found := g.hubRO[hubName]; found {
+			if ro {
+				return gate.ClassOutsideRead
+			}
+			return gate.ClassOutsideWrite
+		}
 	}
 	return gate.Classify(server, name, input)
 }

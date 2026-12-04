@@ -530,8 +530,24 @@ func TestACPRecordsHTTPMCPCapabilityFromInitialize(t *testing.T) {
 			t.Fatalf("env %v: SupportsHTTPMCP = %v", c.env, got)
 		}
 	}
-	if fakeHarness(t, "ok", "ACP_FAKE_HTTP_MCP=1").SupportsHTTPMCP(context.Background()) {
-		t.Fatal("only claude is asked; other harnesses keep today's path")
+}
+
+func TestACPCapableNonClaudeReceivesHub(t *testing.T) {
+	h := fakeHarness(t, "ok", "ACP_FAKE_HTTP_MCP=1", "ACP_FAKE_CODEX=1")
+	h.Provider = "codex"
+	if !h.SupportsHTTPMCP(context.Background()) {
+		t.Fatal("HTTP MCP capability was not picked up")
+	}
+	res, err := runFake(t, h, model.AgentRequest{
+		Role:   model.AgentChat,
+		MCPHub: true,
+		MCP:    []model.MCPServer{{Name: "legos", Transport: model.MCPHTTP, URL: "http://localhost/hub"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Text, `\"name\":\"legos\"`) {
+		t.Fatalf("session/new did not receive the hub: %s", res.Text)
 	}
 }
 

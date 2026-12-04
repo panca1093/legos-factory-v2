@@ -15,6 +15,14 @@ type Tool struct {
 	ReadOnly          bool
 }
 
+func UpstreamName(server, tool string) string {
+	if server == "skills" {
+		// Registered server names cannot start with an underscore.
+		server = "_skills"
+	}
+	return server + "__" + tool
+}
+
 // Upstreams lists the servers and tools an agent may use and calls them.
 type Upstreams interface {
 	Tools(ctx context.Context, s Session) ([]Tool, error)
@@ -55,6 +63,10 @@ const (
 	errBadParams      = -32602
 	errInternal       = -32603
 )
+
+func IsSkillTool(name string) bool {
+	return name == skillsList || name == skillsRead || name == skillsReadFile
+}
 
 type rpcRequest struct {
 	ID     json.RawMessage `json:"id"`
@@ -171,7 +183,7 @@ func (h *Hub) list(ctx context.Context, s Session) ([]listed, error) {
 }
 
 func (h *Hub) call(ctx context.Context, s Session, name string, args json.RawMessage) (textResult, *rpcError) {
-	if strings.HasPrefix(name, "skills__") {
+	if IsSkillTool(name) {
 		return h.skill(ctx, s, name, args)
 	}
 	ups, err := h.Up.Tools(ctx, s)
@@ -182,6 +194,9 @@ func (h *Hub) call(ctx context.Context, s Session, name string, args json.RawMes
 	server, tool, ok := strings.Cut(name, "__")
 	if i < 0 || !ok {
 		return textResult{}, &rpcError{errBadParams, "unknown tool: " + name}
+	}
+	if server == "_skills" {
+		server = "skills"
 	}
 	allowed, reason, err := h.Guard.Check(ctx, s, server, tool, ups[i].ReadOnly, args)
 	if err != nil {

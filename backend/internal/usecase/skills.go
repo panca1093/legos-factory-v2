@@ -72,6 +72,7 @@ type SkillView struct {
 	SourceKind  string   `json:"source_kind"`
 	Plugin      string   `json:"plugin"`
 	Version     string   `json:"version"`
+	Revision    string   `json:"revision"`
 	Installed   bool     `json:"installed"`
 	Orphaned    bool     `json:"orphaned"`
 	UsedBy      []string `json:"used_by"`
@@ -337,7 +338,7 @@ func (s *Skills) sync(ctx context.Context, u *model.User, src *model.SkillSource
 		sk.Description, sk.Plugin, sk.Version, sk.Path, sk.SHA, sk.Orphaned, sk.UpdatedAt = d.Description, d.Plugin, d.Version, d.Rel, d.SHA, false, now
 		if !sk.Installed {
 			sk.Name = d.Name
-		} else if err := skills.CopyDir(filepath.Join(root, filepath.FromSlash(d.Rel)), s.installedDir(sk.ID)); err != nil {
+		} else if err := skills.CopyDir(root, d.Rel, s.installedDir(sk.ID), d.SHA); err != nil {
 			return nil, err
 		}
 		if err := s.Store.SaveSkill(ctx, sk); err != nil {
@@ -390,7 +391,7 @@ func nonNilStrings(v []string) []string {
 
 func skillView(sk model.Skill, kind string, used map[string][]string) SkillView {
 	return SkillView{ID: sk.ID, Name: sk.Name, Description: sk.Description, SourceID: sk.SourceID, SourceKind: kind, Plugin: sk.Plugin,
-		Version: sk.Version, Installed: sk.Installed, Orphaned: sk.Orphaned, UsedBy: nonNilStrings(used[sk.Name])}
+		Version: sk.Version, Revision: sk.SHA, Installed: sk.Installed, Orphaned: sk.Orphaned, UsedBy: nonNilStrings(used[sk.Name])}
 }
 
 func sourceView(src model.SkillSource, list []model.Skill) SourceView {
@@ -475,12 +476,15 @@ func (s *Skills) Sources(ctx context.Context) ([]SourceView, error) {
 	return out, nil
 }
 
-func (s *Skills) Install(ctx context.Context, id string) error {
+func (s *Skills) Install(ctx context.Context, id, revision string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sk, err := s.Store.GetSkill(ctx, id)
 	if err != nil {
 		return err
+	}
+	if revision != "" && sk.SHA != revision {
+		return invalidf("skill changed; review its current version before installing")
 	}
 	return s.install(ctx, sk)
 }
@@ -502,7 +506,7 @@ func (s *Skills) install(ctx context.Context, sk *model.Skill) error {
 		if err != nil {
 			return err
 		}
-		if err := skills.CopyDir(filepath.Join(root, filepath.FromSlash(sk.Path)), s.installedDir(sk.ID)); err != nil {
+		if err := skills.CopyDir(root, sk.Path, s.installedDir(sk.ID), sk.SHA); err != nil {
 			return fmt.Errorf("%w: %v", ErrInvalid, err)
 		}
 	}
@@ -545,7 +549,7 @@ func (s *Skills) Uninstall(ctx context.Context, id string) error {
 }
 
 // InstallPlugin installs every skill of one marketplace plugin.
-func (s *Skills) InstallPlugin(ctx context.Context, u *model.User, sourceID, plugin string) (*SourceResult, error) {
+func (s *Skills) InstallPlugin(ctx context.Context, u *model.User, sourceID, plugin string, revisions map[string]string) (*SourceResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	src, err := s.Store.GetSource(ctx, sourceID)
@@ -559,17 +563,23 @@ func (s *Skills) InstallPlugin(ctx context.Context, u *model.User, sourceID, plu
 	if err != nil {
 		return nil, err
 	}
-	n := 0
+	var selected []*model.Skill
 	for i := range list {
 		if list[i].Plugin == plugin {
-			n++
-			if err := s.install(ctx, &list[i]); err != nil {
-				return nil, err
+			sk := &list[i]
+			if revisions != nil && !sk.Installed && sk.SHA != revisions[sk.ID] {
+				return nil, invalidf("plugin changed; review its current skills before installing")
 			}
+			selected = append(selected, sk)
 		}
 	}
-	if n == 0 {
+	if len(selected) == 0 {
 		return nil, fmt.Errorf("%w: plugin %q has no skills", model.ErrSkillNotFound, plugin)
+	}
+	for _, sk := range selected {
+		if err := s.install(ctx, sk); err != nil {
+			return nil, err
+		}
 	}
 	_, _, plugins, skipped, err := s.discover(ctx, src, false)
 	if err != nil {

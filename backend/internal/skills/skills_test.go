@@ -19,7 +19,9 @@ func write(t *testing.T, p, content string) {
 	}
 }
 
-func md(name, desc string) string { return "---\nname: " + name + "\ndescription: " + desc + "\n---\n\nDo " + name + ".\n" }
+func md(name, desc string) string {
+	return "---\nname: " + name + "\ndescription: " + desc + "\n---\n\nDo " + name + ".\n"
+}
 
 func TestParseRules(t *testing.T) {
 	if n, d, b, err := Parse([]byte(md("code-review", "Reviews code"))); err != nil || n != "code-review" || d != "Reviews code" || !strings.Contains(b, "Do code-review") {
@@ -81,6 +83,19 @@ func TestInspectRefusals(t *testing.T) {
 	}
 }
 
+func TestReadSkillRequiresAFolderInsideTheSource(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "source")
+	write(t, filepath.Join(root, "valid", "SKILL.md"), md("valid", "d"))
+	write(t, filepath.Join(dir, "outside", "SKILL.md"), md("outside", "d"))
+	if _, err := ReadSkill(root, "valid"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadSkill(root, "../outside"); err == nil {
+		t.Fatal("skill discovery accepted a folder outside the source")
+	}
+}
+
 func TestFindShapes(t *testing.T) {
 	root := t.TempDir()
 	write(t, filepath.Join(root, "one", "SKILL.md"), md("one", "d"))
@@ -102,7 +117,11 @@ func TestCopyDirReplacesAndSkipsGit(t *testing.T) {
 	write(t, filepath.Join(src, "ref", "a.md"), "A")
 	write(t, filepath.Join(src, ".git", "HEAD"), "x")
 	write(t, filepath.Join(dst, "stale"), "old")
-	if err := CopyDir(src, dst); err != nil {
+	sha, _, err := Inspect(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := CopyDir(src, ".", dst, sha); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(dst, "stale")); err == nil {

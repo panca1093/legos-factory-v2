@@ -65,7 +65,7 @@ func (r *skillRig) add(t *testing.T, kind, ref string) *SourceResult {
 
 func (r *skillRig) install(t *testing.T, id string) {
 	t.Helper()
-	if err := r.sk.Install(context.Background(), id); err != nil {
+	if err := r.sk.Install(context.Background(), id, ""); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -214,6 +214,31 @@ func TestSkillsGitImportAndSyncError(t *testing.T) {
 	}
 }
 
+func TestSkillsInstallRequiresReviewedRevision(t *testing.T) {
+	ctx := context.Background()
+	r := newSkillRig(t)
+	dir := filepath.Join(r.home, ".claude", "skills", "review")
+	file := filepath.Join(dir, "SKILL.md")
+	putFile(t, file, skillMD("review", "Catalog version", "Original wording"))
+	res := r.add(t, model.SkillClaudeCode, "")
+	preview := findSkill(res, "review")
+
+	putFile(t, file, skillMD("review", "New version", "Updated wording"))
+	if err := r.sk.Install(ctx, preview.ID, preview.Revision); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("unreviewed source change should block installation: %v", err)
+	}
+	updated, err := r.sk.Sync(ctx, r.u, res.Source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.sk.Install(ctx, preview.ID, preview.Revision); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("stale preview should block installation after sync: %v", err)
+	}
+	if err := r.sk.Install(ctx, preview.ID, findSkill(updated, "review").Revision); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSkillsMarketplaceImportInstallPlugin(t *testing.T) {
 	ctx := context.Background()
 	r := newSkillRig(t)
@@ -243,17 +268,25 @@ func TestSkillsMarketplaceImportInstallPlugin(t *testing.T) {
 			t.Fatal("import must not install")
 		}
 	}
-	res, err := r.sk.InstallPlugin(ctx, r.u, res.Source.ID, "alpha")
+	one, two := findSkill(res, "one"), findSkill(res, "two")
+	if _, err := r.sk.InstallPlugin(ctx, r.u, res.Source.ID, "alpha", map[string]string{one.ID: one.Revision}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("incomplete plugin preview should block installation: %v", err)
+	}
+	checked, err := r.sk.Get(ctx, r.u, one.ID)
+	if err != nil || checked.Installed {
+		t.Fatalf("plugin precondition should be checked before installing any skill: %v %v", checked, err)
+	}
+	res, err = r.sk.InstallPlugin(ctx, r.u, res.Source.ID, "alpha", map[string]string{one.ID: one.Revision, two.ID: two.Revision})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !res.Plugins[0].Installed || res.Plugins[1].Installed || !findSkill(res, "one").Installed || findSkill(res, "remote").Installed || findSkill(res, "one").Plugin != "alpha" {
 		t.Fatalf("install plugin: %+v", res)
 	}
-	if _, err := r.sk.InstallPlugin(ctx, r.u, res.Source.ID, "nope"); !errors.Is(err, model.ErrSkillNotFound) {
+	if _, err := r.sk.InstallPlugin(ctx, r.u, res.Source.ID, "nope", nil); !errors.Is(err, model.ErrSkillNotFound) {
 		t.Fatalf("unknown plugin: %v", err)
 	}
-	if _, err := r.sk.InstallPlugin(ctx, r.u, res.Source.ID, "beta"); err != nil {
+	if _, err := r.sk.InstallPlugin(ctx, r.u, res.Source.ID, "beta", nil); err != nil {
 		t.Fatalf("external-source plugin: %v", err)
 	}
 }

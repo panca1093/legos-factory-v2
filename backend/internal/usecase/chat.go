@@ -1023,9 +1023,9 @@ func (c *Chat) answer(ctx context.Context, gone <-chan struct{}, ch *model.Chat,
 	if useHub {
 		mcp = "hub"
 		g.userAsk = nil
+		g.hubRO = map[string]bool{}
 		if c.HubTools != nil {
 			if tools, err := c.HubTools(ctx, hub.Session{UserID: ch.UserID, PersonaID: g.persona.ID, ChatID: ch.ID}); err == nil {
-				g.hubRO = map[string]bool{}
 				for _, t := range tools {
 					g.hubRO[t.Name] = t.ReadOnly
 				}
@@ -1096,6 +1096,7 @@ func (c *Chat) answer(ctx context.Context, gone <-chan struct{}, ch *model.Chat,
 				return model.AgentResult{}, info, err
 			}
 			req.MCP = []model.MCPServer{{Name: hubServerName, Transport: model.MCPHTTP, URL: c.HubURL, Secret: map[string]string{"Authorization": "Bearer " + hubToken}}}
+			req.MCPHub = true
 			req.MCPAllow = []string{"mcp__" + hubServerName}
 		} else {
 			applySelection(&req, sel)

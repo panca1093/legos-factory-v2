@@ -78,7 +78,7 @@ func (h *ACPHarness) SupportsMCP() bool { return h.Provider == "claude" }
 
 // SupportsHTTPMCP reports that the agent's initialize answer lists mcpCapabilities.http; the first call starts the agent once to ask.
 func (h *ACPHarness) SupportsHTTPMCP(ctx context.Context) bool {
-	if h.Provider == "claude" && h.httpMCP.Load() == 0 {
+	if h.httpMCP.Load() == 0 {
 		if err := os.MkdirAll(h.probe, 0o755); err == nil {
 			if conn, err := h.spawnFor(acpRoleConfig(model.AgentForeman), h.probe, nil, nil); err == nil {
 				conn.close()
@@ -254,8 +254,12 @@ func (h *ACPHarness) Start(ctx context.Context, req model.AgentRequest) (model.A
 	conn.role, conn.repo, conn.workspace, conn.onStep, conn.onText, conn.onPerm = req.Role, repo, req.WorkspaceDir, req.OnStep, req.OnText, req.OnPermission
 	claudeReadOnly := h.Provider == "claude" && req.Role != model.AgentBuilder && !repo // plan mode would refuse the shell and edit calls a repo chat sends for approval
 	var meta map[string]any
-	var servers []model.MCPServer // OpenCode and Codex get none: per-tool removal was only verified on claude-agent-acp
-	if h.Provider == "claude" {
+	var servers []model.MCPServer
+	if req.MCPHub && !conn.httpMCP {
+		conn.close()
+		return nil, errors.New("ACP agent does not support HTTP MCP")
+	}
+	if h.Provider == "claude" || req.MCPHub {
 		servers = req.MCP
 		conn.mcpAllow = map[string]bool{}
 		for _, n := range req.MCPAllow {
@@ -265,6 +269,8 @@ func (h *ACPHarness) Start(ctx context.Context, req model.AgentRequest) (model.A
 		for _, n := range req.MCPAsk {
 			conn.mcpAsk[n] = true
 		}
+	}
+	if h.Provider == "claude" {
 		switch req.Role {
 		case model.AgentBuilder:
 			meta = claudeBuilderMeta
@@ -594,7 +600,8 @@ func (h *ACPHarness) spawn(config, dir string, runEnv, runArgs []string) (*acpCo
 	_ = json.Unmarshal(raw, &init)
 	c.steering = init.Meta.Steering.Supported
 	c.embedded = init.Capabilities.PromptCapabilities.EmbeddedContext
-	if init.Capabilities.MCPCapabilities.HTTP {
+	c.httpMCP = init.Capabilities.MCPCapabilities.HTTP
+	if c.httpMCP {
 		h.httpMCP.Store(1)
 	} else {
 		h.httpMCP.Store(2)
@@ -713,6 +720,7 @@ func (r *acpRun) collect(wait func(context.Context) (json.RawMessage, error)) {
 // ---- connection ----
 
 type acpConn struct {
+	httpMCP bool
 	cmd     *exec.Cmd
 	w       io.WriteCloser
 	wmu     sync.Mutex

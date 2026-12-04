@@ -135,6 +135,22 @@ func TestToolsCallAllowedDeniedExpiredUnknown(t *testing.T) {
 	}
 }
 
+func TestHubDispatchesUpstreamSkillsServerAndCatalogSeparately(t *testing.T) {
+	h, up, g := newHub(true, "")
+	h.Skills = &fakeSkills{}
+	upstream := UpstreamName("skills", "read")
+	up.tools = append(up.tools, Tool{Name: upstream, ReadOnly: true})
+	if txt, failed := callText(t, rpc(t, h, sess, "tools/call", map[string]any{"name": upstream})); failed || txt != "ran "+upstream {
+		t.Fatalf("upstream read: %q", txt)
+	}
+	if txt, failed := callText(t, rpc(t, h, sess, "tools/call", map[string]any{"name": skillsRead})); failed || txt != "BODY" {
+		t.Fatalf("catalog read: %q", txt)
+	}
+	if len(g.seen) != 1 || g.seen[0] != "skills/read" {
+		t.Fatalf("guard received %v", g.seen)
+	}
+}
+
 func TestSkillToolsOnlyWithSkillsAndPersonaSkills(t *testing.T) {
 	h, _, g := newHub(true, "")
 	names := func(s Session) string {

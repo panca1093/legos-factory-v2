@@ -40,7 +40,13 @@ func (s *Server) skillAction(c echo.Context, act func(id string) error) error {
 }
 
 func (s *Server) handleInstallSkill(c echo.Context) error {
-	return s.skillAction(c, func(id string) error { return s.Skills.Install(c.Request().Context(), id) })
+	var req struct {
+		Revision string `json:"revision"`
+	}
+	if err := c.Bind(&req); err != nil {
+		return errorJSON(c, http.StatusBadRequest, "INVALID_REQUEST", "invalid JSON body")
+	}
+	return s.skillAction(c, func(id string) error { return s.Skills.Install(c.Request().Context(), id, req.Revision) })
 }
 
 func (s *Server) handleUninstallSkill(c echo.Context) error {
@@ -109,7 +115,13 @@ func (s *Server) handleInstallSkillPlugin(c echo.Context) error {
 	if !s.skillsReady(c) {
 		return nil
 	}
-	res, err := s.Skills.InstallPlugin(c.Request().Context(), currentUser(c), c.Param("id"), c.Param("plugin"))
+	var req struct {
+		Revisions map[string]string `json:"revisions"`
+	}
+	if err := c.Bind(&req); err != nil {
+		return errorJSON(c, http.StatusBadRequest, "INVALID_REQUEST", "invalid JSON body")
+	}
+	res, err := s.Skills.InstallPlugin(c.Request().Context(), currentUser(c), c.Param("id"), c.Param("plugin"), req.Revisions)
 	if err != nil {
 		return mapDomainError(c, err)
 	}

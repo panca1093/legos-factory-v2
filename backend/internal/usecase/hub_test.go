@@ -10,6 +10,7 @@ import (
 
 	"legos-factory/backend/internal/gate"
 	"legos-factory/backend/internal/hub"
+	"legos-factory/backend/internal/mailbox"
 	"legos-factory/backend/internal/model"
 	"legos-factory/backend/internal/store"
 )
@@ -263,5 +264,23 @@ func TestHubStepsClassedByDiscoveredReadOnly(t *testing.T) {
 		if got := g.stepClass(tool, server, n, in); got != want {
 			t.Fatalf("%s: %s want %s", name, got, want)
 		}
+	}
+}
+
+func TestHubSkillStepsKeepTheTurnClean(t *testing.T) {
+	r := newHubRig(t, "full", nil)
+	g := &turnGate{hubRO: map[string]bool{}, delivery: &mailbox.Delivery{}}
+	steps := []model.AgentTool{
+		{Name: "mcp__legos__skills__list"},
+		{Name: "mcp__legos__skills__read"},
+		{Name: "mcp__legos__skills__read_file"},
+	}
+	for _, class := range r.chat.observeStep(context.Background(), g, steps) {
+		if class != string(gate.ClassRead) {
+			t.Errorf("skill step class = %q", class)
+		}
+	}
+	if g.snapshot().Tainted {
+		t.Fatal("local catalog steps tainted the turn")
 	}
 }

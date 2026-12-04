@@ -77,7 +77,7 @@ func (u *HubUpstreams) Tools(ctx context.Context, s hub.Session) ([]hub.Tool, er
 	}
 	out := make([]hub.Tool, len(es))
 	for i, e := range es {
-		out[i] = hub.Tool{Name: e.rec.Name + "__" + e.tool.Name, Description: e.tool.Description, InputSchema: e.tool.InputSchema, ReadOnly: e.readOnly}
+		out[i] = hub.Tool{Name: hub.UpstreamName(e.rec.Name, e.tool.Name), Description: e.tool.Description, InputSchema: e.tool.InputSchema, ReadOnly: e.readOnly}
 	}
 	return out, nil
 }
@@ -87,7 +87,7 @@ func (u *HubUpstreams) Call(ctx context.Context, s hub.Session, name string, arg
 	if err != nil {
 		return "", err
 	}
-	i := slices.IndexFunc(es, func(e hubEntry) bool { return e.rec.Name+"__"+e.tool.Name == name })
+	i := slices.IndexFunc(es, func(e hubEntry) bool { return hub.UpstreamName(e.rec.Name, e.tool.Name) == name })
 	if i < 0 {
 		return "", fmt.Errorf("tool %s is not available to this agent", name)
 	}

@@ -65,28 +65,40 @@ func Render(name, description, body string) []byte {
 
 // Inspect validates a skill folder and returns its content hash and files. Symlinks that stay inside are ignored.
 func Inspect(dir string) (sha string, files []string, err error) {
-	realRoot, err := filepath.EvalSymlinks(dir)
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return "", nil, err
 	}
+	defer root.Close()
+	sha, files, _, err = inspect(root)
+	return
+}
+
+func inspect(root *os.Root) (sha string, files []string, manifest []byte, err error) {
 	h := sha256.New()
-	err = filepath.WalkDir(realRoot, func(p string, d fs.DirEntry, err error) error {
+	err = fs.WalkDir(root.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		rel, _ := filepath.Rel(realRoot, p)
 		if d.IsDir() && d.Name() == ".git" {
 			return filepath.SkipDir
 		}
 		if d.Type()&fs.ModeSymlink != 0 {
-			target, err := filepath.EvalSymlinks(p)
-			if err != nil || !within(realRoot, target) {
+			base, err := filepath.EvalSymlinks(root.Name())
+			if err != nil {
+				return err
+			}
+			target, err := filepath.EvalSymlinks(filepath.Join(base, filepath.FromSlash(rel)))
+			if err != nil || !within(base, target) {
 				return fmt.Errorf("symlink %s points outside the skill folder", rel)
 			}
 			return nil
 		}
 		if d.IsDir() {
 			return nil
+		}
+		if !d.Type().IsRegular() {
+			return fmt.Errorf("file %s is not regular", rel)
 		}
 		info, err := d.Info()
 		if err != nil {
@@ -98,19 +110,22 @@ func Inspect(dir string) (sha string, files []string, err error) {
 		if len(files) >= MaxFiles {
 			return fmt.Errorf("more than %d files", MaxFiles)
 		}
-		data, err := os.ReadFile(p)
+		data, err := root.ReadFile(filepath.FromSlash(rel))
 		if err != nil {
 			return err
 		}
-		files = append(files, filepath.ToSlash(rel))
-		fmt.Fprintf(h, "%s\x00%d\x00", filepath.ToSlash(rel), len(data))
+		files = append(files, rel)
+		if rel == "SKILL.md" {
+			manifest = data
+		}
+		fmt.Fprintf(h, "%s\x00%d\x00", rel, len(data))
 		h.Write(data)
 		return nil
 	})
 	if err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
-	return hex.EncodeToString(h.Sum(nil)), files, nil
+	return hex.EncodeToString(h.Sum(nil)), files, manifest, nil
 }
 
 func within(root, p string) bool {
@@ -118,18 +133,30 @@ func within(root, p string) bool {
 	return err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator))
 }
 
+func openFolder(root, rel string) (*os.Root, error) {
+	base, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	defer base.Close()
+	return base.OpenRoot(filepath.FromSlash(rel))
+}
+
 // ReadSkill validates and parses the skill folder at root/rel.
 func ReadSkill(root, rel string) (*Skill, error) {
-	dir := filepath.Join(root, filepath.FromSlash(rel))
-	data, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
-	if err != nil {
-		return nil, fmt.Errorf("%s: no SKILL.md", rel)
-	}
-	name, desc, body, err := Parse(data)
+	folder, err := openFolder(root, rel)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", rel, err)
 	}
-	sha, _, err := Inspect(dir)
+	defer folder.Close()
+	sha, _, manifest, err := inspect(folder)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", rel, err)
+	}
+	if manifest == nil {
+		return nil, fmt.Errorf("%s: no regular SKILL.md", rel)
+	}
+	name, desc, body, err := Parse(manifest)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", rel, err)
 	}
@@ -205,29 +232,47 @@ func FindClaudeCode(claudeDir string) (found []Skill, skipped []string) {
 	return found, skipped
 }
 
-// CopyDir validates src and copies its regular files to dst, replacing dst.
-func CopyDir(src, dst string) error {
-	if _, files, err := Inspect(src); err != nil {
+func CopyDir(root, rel, dst, expectedSHA string) error {
+	src, err := openFolder(root, rel)
+	if err != nil {
 		return err
-	} else {
-		tmp := dst + ".tmp"
-		_ = os.RemoveAll(tmp)
-		for _, f := range files {
-			if err := copyFile(filepath.Join(src, filepath.FromSlash(f)), filepath.Join(tmp, filepath.FromSlash(f))); err != nil {
-				_ = os.RemoveAll(tmp)
-				return err
-			}
-		}
-		_ = os.RemoveAll(dst)
-		return os.Rename(tmp, dst)
 	}
+	defer src.Close()
+	sha, files, _, err := inspect(src)
+	if err != nil {
+		return err
+	}
+	if sha != expectedSHA {
+		return errors.New("skill files changed; sync the source and review the skill again")
+	}
+	tmp := dst + ".tmp"
+	if err := os.RemoveAll(tmp); err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	for _, f := range files {
+		if err := copyFile(src, filepath.FromSlash(f), filepath.Join(tmp, filepath.FromSlash(f))); err != nil {
+			return err
+		}
+	}
+	sha, _, err = Inspect(tmp)
+	if err != nil {
+		return err
+	}
+	if sha != expectedSHA {
+		return errors.New("skill files changed; sync the source and review the skill again")
+	}
+	if err := os.RemoveAll(dst); err != nil {
+		return err
+	}
+	return os.Rename(tmp, dst)
 }
 
-func copyFile(src, dst string) error {
+func copyFile(root *os.Root, src, dst string) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
-	in, err := os.Open(src)
+	in, err := root.Open(src)
 	if err != nil {
 		return err
 	}
