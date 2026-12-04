@@ -169,6 +169,16 @@ const listHtml = (l: MdList) =>
 const indentOf = (line: string) =>
   /^[ \t]*/.exec(line)![0].replace(/\t/g, "    ").length;
 
+const TABLE_ROW = /^\s*\|.*\|\s*$/;
+const TABLE_SEP = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/;
+const RULE = /^\s*([-*_])(\s*\1){2,}\s*$/;
+const cells = (row: string) =>
+  row
+    .trim()
+    .replace(/^\||\|$/g, "")
+    .split("|")
+    .map((c) => inline(c.trim()));
+
 function blocks(text: string) {
   const out: string[] = [];
   const stack: MdList[] = [];
@@ -186,9 +196,30 @@ function blocks(text: string) {
   const closeLists = () => {
     while (stack.length) closeTop();
   };
-  for (const line of esc(text).split("\n")) {
+  const lines = esc(text).split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (TABLE_ROW.test(line) && TABLE_SEP.test(lines[i + 1] ?? "")) {
+      flushPara();
+      closeLists();
+      const rows = [line];
+      for (i += 2; i < lines.length && TABLE_ROW.test(lines[i]); i++)
+        rows.push(lines[i]);
+      i--;
+      const [head, ...body] = rows.map(cells);
+      out.push(
+        `<div class="md-table"><table><thead><tr>${head.map((c) => `<th>${c}</th>`).join("")}</tr></thead><tbody>${body.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`,
+      );
+      continue;
+    }
+    if (RULE.test(line)) {
+      flushPara();
+      closeLists();
+      out.push("<hr>");
+      continue;
+    }
     const item = /^\s*(?:([-*])|(\d+)\.)\s+(.*)$/.exec(line);
-    const head = /^#{1,6}\s+(.*)$/.exec(line);
+    const head = /^(#{1,6})\s+(.*)$/.exec(line);
     const indent = indentOf(line);
     if (item) {
       flushPara();
@@ -204,7 +235,8 @@ function blocks(text: string) {
     } else if (head) {
       flushPara();
       closeLists();
-      out.push(`<h4>${inline(head[1])}</h4>`);
+      const tag = head[1].length <= 2 ? "h3" : "h4";
+      out.push(`<${tag}>${inline(head[2])}</${tag}>`);
     } else if (!line.trim()) flushPara();
     else if (stack.length && indent > 0) {
       const top = stack[stack.length - 1];

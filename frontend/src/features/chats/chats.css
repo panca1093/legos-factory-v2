@@ -140,7 +140,7 @@
   margin: 0;
   white-space: pre-wrap;
 }
-.md :where(p, ul, ol, h4, pre) {
+.md :where(p, ul, ol, h3, h4, pre, hr, .md-table) {
   margin: 0 0 var(--space-2);
 }
 .md > :last-child {
@@ -156,8 +156,58 @@
 .md ol {
   list-style: decimal;
 }
+.md :where(h3, h4) {
+  margin-top: var(--space-4);
+  font-family: var(--font-display);
+  font-weight: 600;
+  color: var(--ink);
+}
+.md h3 {
+  font-size: 17px;
+  line-height: 24px;
+}
 .md h4 {
-  font-size: 14px;
+  font-size: 15px;
+  line-height: 22px;
+}
+.md > :where(h3, h4):first-child {
+  margin-top: 0;
+}
+.md strong {
+  font-weight: 650;
+  color: var(--ink);
+}
+.md hr {
+  height: 0;
+  margin: var(--space-4) 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+.md-table {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.md table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  line-height: 19px;
+}
+.md :where(th, td) {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+.md th {
+  background: var(--surface-2);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.md tbody tr:last-child td {
+  border-bottom: 0;
 }
 .md a {
   color: var(--accent);
@@ -168,7 +218,8 @@
   font-size: 12.5px;
   padding: 1px 5px;
   border-radius: var(--radius-xs);
-  background: var(--surface-2);
+  background: var(--tint);
+  color: var(--accent);
 }
 .md pre {
   overflow: auto;
