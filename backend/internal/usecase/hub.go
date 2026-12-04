@@ -147,9 +147,6 @@ func (h HubGuard) Check(ctx context.Context, s hub.Session, server, tool string,
 	class := gate.ClassOutsideRead
 	if !readOnly {
 		class = gate.ClassOutsideWrite
-		if server != model.RepoToolServer {
-			class = gate.Classify(server, tool, input)
-		}
 	}
 	outcome := ""
 	emit := func(ev ChatEvent) {

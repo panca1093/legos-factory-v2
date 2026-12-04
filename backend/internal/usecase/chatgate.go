@@ -23,6 +23,7 @@ type turnGate struct {
 	delivery *mailbox.Delivery
 	persona  *model.Persona  // nil: no agent, every writing call asks the user
 	userAsk  map[string]bool // MCP tools the user set to ask, set before the agent starts
+	hubRO    map[string]bool // discovered read_only of the hub tools this turn, keyed server__tool
 }
 
 func (g *turnGate) snapshot() gate.Turn {
@@ -115,12 +116,23 @@ func (c *Chat) taintDelivery(ctx context.Context, g *turnGate, src string) {
 	_ = c.Mail.Taint(context.WithoutCancel(ctx), g.delivery.ID, src)
 }
 
+// stepClass is the gate class of a step's tool; a hub tool uses its discovered read_only over the name rules.
+func (g *turnGate) stepClass(t model.AgentTool, server, name string, input map[string]any) gate.Class {
+	if ro, ok := g.hubRO[server+"__"+name]; ok && strings.HasPrefix(t.Name, "mcp__"+hubServerName+"__") {
+		if ro {
+			return gate.ClassOutsideRead
+		}
+		return gate.ClassOutsideWrite
+	}
+	return gate.Classify(server, name, input)
+}
+
 // observeStep classes each tool of a step, taints the turn on outside reads and marks the delivery acted on changes.
 func (c *Chat) observeStep(ctx context.Context, g *turnGate, tools []model.AgentTool) []string {
 	classes := make([]string, len(tools))
 	for i, t := range tools {
 		server, name, input := stepCall(t)
-		cl := gate.Classify(server, name, input)
+		cl := g.stepClass(t, server, name, input)
 		classes[i] = string(cl)
 		if cl == gate.ClassOutsideRead || unknownKind(t) {
 			src := "web: " + strings.TrimSpace(t.Target+" "+t.Name)

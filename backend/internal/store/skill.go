@@ -124,3 +124,20 @@ func (r *SkillRepo) DeleteSkill(ctx context.Context, id string) error {
 func (r *PersonaRepo) GetByID(ctx context.Context, id string) (*model.Persona, error) {
 	return scanPersona(r.DB.QueryRowContext(ctx, `SELECT `+personaCols+` FROM personas WHERE id = ?`, id).Scan)
 }
+
+func (r *PersonaRepo) ListAll(ctx context.Context) ([]model.Persona, error) {
+	rows, err := r.DB.QueryContext(ctx, `SELECT `+personaCols+` FROM personas`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []model.Persona
+	for rows.Next() {
+		p, err := scanPersona(rows.Scan)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *p)
+	}
+	return out, rows.Err()
+}

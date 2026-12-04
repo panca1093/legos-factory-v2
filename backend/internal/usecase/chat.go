@@ -116,6 +116,8 @@ type Chat struct {
 		Revoke(ctx context.Context, token string) error
 	}
 	HubURL string
+	// HubTools lists the tools the hub offers an agent, so steps are classed by their discovered read_only.
+	HubTools func(ctx context.Context, s hub.Session) ([]hub.Tool, error)
 	// Skills, when set, lists an agent's installed skills after its soul.
 	Skills interface {
 		SkillsPrompt(ctx context.Context, persona model.Persona, withHub bool) string
@@ -989,12 +991,6 @@ func (c *Chat) answer(ctx context.Context, gone <-chan struct{}, ch *model.Chat,
 	soul, fingerprint := "", ""
 	if persona != nil {
 		soul, fingerprint = persona.Soul+"\n\n", persona.ID+"\x00"+persona.Harness+"\x00"+persona.Model+"\x00"+persona.Soul
-		if c.Skills != nil {
-			skillsViaHub := false // the hub integration sets this to true when the turn passes the hub MCP server
-			if sp := c.Skills.SkillsPrompt(ctx, *persona, skillsViaHub); sp != "" {
-				soul, fingerprint = soul+sp+"\n\n", fingerprint+"\x00"+sp
-			}
-		}
 		if c.PersonaRunner != nil {
 			var err error
 			if h, env, args, err = c.PersonaRunner(ctx, ch.UserID, persona.Harness); err != nil {
@@ -1003,6 +999,12 @@ func (c *Chat) answer(ctx context.Context, gone <-chan struct{}, ch *model.Chat,
 		}
 	}
 	req.Env, req.Args = env, args
+	useHub := g != nil && g.persona != nil && c.HubSessions != nil && c.HubURL != "" && harnessTakesHTTPMCP(ctx, h)
+	if persona != nil && c.Skills != nil {
+		if sp := c.Skills.SkillsPrompt(ctx, *persona, useHub); sp != "" {
+			soul, fingerprint = soul+sp+"\n\n", fingerprint+"\x00"+sp
+		}
+	}
 	sh, canKeep := h.(SessionHarness)
 	var sel model.MCPSelection
 	if c.MCP != nil && harnessTakesMCP(h) {
@@ -1017,10 +1019,18 @@ func (c *Chat) answer(ctx context.Context, gone <-chan struct{}, ch *model.Chat,
 		sel = gateSelection(g, sel, g.persona.MCPAllow)
 	}
 	mcp := mcpFingerprint(model.AgentRequest{MCP: sel.Servers, MCPAllow: sel.Allow, MCPDeny: sel.Deny, MCPAsk: sel.Ask})
-	useHub := g != nil && g.persona != nil && c.HubSessions != nil && c.HubURL != "" && harnessTakesHTTPMCP(ctx, h)
 	hubToken, hubKept := "", false
 	if useHub {
 		mcp = "hub"
+		g.userAsk = nil
+		if c.HubTools != nil {
+			if tools, err := c.HubTools(ctx, hub.Session{UserID: ch.UserID, PersonaID: g.persona.ID, ChatID: ch.ID}); err == nil {
+				g.hubRO = map[string]bool{}
+				for _, t := range tools {
+					g.hubRO[t.Name] = t.ReadOnly
+				}
+			}
+		}
 		ht := &hubTurn{ctx: ctx, gone: gone, chatID: ch.ID, g: g, announced: announced, emit: emit}
 		c.setHubTurn(ch.ID, g.persona.ID, ht)
 		defer c.clearHubTurn(ch.ID, g.persona.ID, ht)

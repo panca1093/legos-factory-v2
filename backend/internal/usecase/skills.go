@@ -10,10 +10,12 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"legos-factory/backend/internal/hub"
 	"legos-factory/backend/internal/kb"
 	"legos-factory/backend/internal/model"
 	"legos-factory/backend/internal/skills"
@@ -40,6 +42,8 @@ type SkillStore interface {
 type SkillPersonas interface {
 	List(ctx context.Context, userID string) ([]model.Persona, error)
 	GetByID(ctx context.Context, id string) (*model.Persona, error)
+	ListAll(ctx context.Context) ([]model.Persona, error)
+	Update(ctx context.Context, p *model.Persona) error
 }
 
 // SkillInfo is a skill as an agent sees it in its list.
@@ -528,6 +532,11 @@ func (s *Skills) Uninstall(ctx context.Context, id string) error {
 		return err
 	}
 	_ = os.RemoveAll(s.installedDir(sk.ID))
+	if sk.Installed {
+		if err := s.dropFromPersonas(ctx, sk.Name); err != nil {
+			return err
+		}
+	}
 	if sk.Orphaned {
 		return s.Store.DeleteSkill(ctx, sk.ID)
 	}
@@ -585,11 +594,55 @@ func (s *Skills) DeleteSource(ctx context.Context, id string) error {
 	}
 	for _, sk := range list {
 		_ = os.RemoveAll(s.installedDir(sk.ID))
+		if sk.Installed {
+			if err := s.dropFromPersonas(ctx, sk.Name); err != nil {
+				return err
+			}
+		}
 	}
 	if src.Kind == model.SkillGit || src.Kind == model.SkillMarketplace {
 		_ = os.RemoveAll(s.cacheRoot(id))
 	}
 	return s.Store.DeleteSource(ctx, id)
+}
+
+// HubSkills serves the catalog to the hub; the catalog already limits every call to the agent's installed skills.
+type HubSkills struct{ S *Skills }
+
+func (h HubSkills) ForPersona(ctx context.Context, personaID string) ([]hub.SkillInfo, error) {
+	list, err := h.S.ForPersona(ctx, personaID)
+	out := make([]hub.SkillInfo, len(list))
+	for i, sk := range list {
+		out[i] = hub.SkillInfo{Name: sk.Name, Description: sk.Description}
+	}
+	return out, err
+}
+
+func (h HubSkills) Read(ctx context.Context, personaID, name string) (string, error) {
+	return h.S.Read(ctx, personaID, name)
+}
+
+func (h HubSkills) ReadFile(ctx context.Context, personaID, name, p string) (string, error) {
+	return h.S.ReadFile(ctx, personaID, name, p)
+}
+
+// dropFromPersonas removes an uninstalled skill's name from every agent so none keeps a stale name.
+func (s *Skills) dropFromPersonas(ctx context.Context, name string) error {
+	all, err := s.Personas.ListAll(ctx)
+	if err != nil {
+		return err
+	}
+	for _, p := range all {
+		if !slices.Contains(p.Skills, name) {
+			continue
+		}
+		p.Skills = slices.DeleteFunc(slices.Clone(p.Skills), func(n string) bool { return n == name })
+		p.UpdatedAt = s.now()
+		if err := s.Personas.Update(ctx, &p); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 var builtinName = regexp.MustCompile(`[^a-z0-9-]+`)

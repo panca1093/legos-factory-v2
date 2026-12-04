@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"legos-factory/backend/internal/gate"
 	"legos-factory/backend/internal/hub"
 	"legos-factory/backend/internal/model"
 	"legos-factory/backend/internal/store"
@@ -171,7 +172,7 @@ func TestHubReadRunsThenWriteHoldsOnTaintAndDenyReachesAgent(t *testing.T) {
 	r := newHubRig(t, "full", nil, call("github__get_pr"), call("github__create_issue"))
 	lt := r.start("go", "")
 	ask := lt.wait(t, "permission")
-	if ask.Server != "github" || ask.Tool != "create_issue" || ask.Reason != "set to ask in your tool settings" && ask.Reason != "outside content" || ask.ApprovalID == "" ||
+	if ask.Server != "github" || ask.Tool != "create_issue" || ask.Reason != "outside content" || ask.ApprovalID == "" ||
 		len(ask.TaintSources) != 1 || ask.TaintSources[0] != "github: get_pr" {
 		t.Fatalf("permission: %+v", ask)
 	}
@@ -233,5 +234,34 @@ func TestHubRevokesKeptSessionTokenWhenSessionEnds(t *testing.T) {
 	r.chat.forget(r.chatI)
 	if _, err := r.sessions.Resolve(context.Background(), tok); err == nil {
 		t.Fatal("forgetting the session must revoke its token")
+	}
+}
+
+func TestHubWriteDecidedByPersonaLevelAndTaint(t *testing.T) {
+	r := newHubRig(t, "full", nil, call("github__create_issue"))
+	evs := r.start("go", "").finish(t)
+	if got := evs[len(evs)-1].Message.Content; got != "ok:result of create_issue" || hasKind(evs, "permission") || len(r.ran) != 1 {
+		t.Fatalf("full + clean turn must run an MCP write without asking: %q ran %v", got, r.ran)
+	}
+	for _, c := range []struct{ level, reason string }{
+		{"edits", "accept edits allows file edits only"},
+		{"ask", "ask approval"},
+	} {
+		r = newHubRig(t, c.level, nil, call("github__create_issue"))
+		ask := r.start("go", "").wait(t, "permission")
+		if ask.Tool != "create_issue" || ask.Reason != c.reason {
+			t.Fatalf("%s: %+v", c.level, ask)
+		}
+	}
+}
+
+func TestHubStepsClassedByDiscoveredReadOnly(t *testing.T) {
+	g := &turnGate{hubRO: map[string]bool{"github__create_thing": true, "github__get_comment": false}}
+	for name, want := range map[string]gate.Class{"create_thing": gate.ClassOutsideRead, "get_comment": gate.ClassOutsideWrite, "get_other": gate.ClassOutsideRead} {
+		tool := model.AgentTool{Name: "mcp__legos__github__" + name}
+		server, n, in := stepCall(tool)
+		if got := g.stepClass(tool, server, n, in); got != want {
+			t.Fatalf("%s: %s want %s", name, got, want)
+		}
 	}
 }
