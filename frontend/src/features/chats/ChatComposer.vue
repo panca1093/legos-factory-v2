@@ -382,14 +382,20 @@ defineExpose({
             <Plus class="icon" />
           </button>
         </template>
-        <button type="button" @click="picker?.click()">
+        <button
+          type="button"
+          @click="
+            picker?.click();
+            plusOpen = false;
+          "
+        >
           <Paperclip class="icon" />Add files or photos
         </button>
         <button type="button" disabled title="Desktop app">
-          <Camera class="icon" />Take a screenshot
+          <Camera class="icon" />Take a screenshot · Desktop app
         </button>
         <button type="button" disabled title="Desktop app">
-          <Mic class="icon" />Dictation
+          <Mic class="icon" />Dictation · Desktop app
         </button>
         <button type="button" @click="linkOpen = true">
           <Link2 class="icon" />Add a link
@@ -433,7 +439,10 @@ defineExpose({
               :key="p.id"
               type="button"
               :aria-pressed="p.id === persona"
-              @click="persona = p.id"
+              @click="
+                persona = p.id;
+                agentOpen = false;
+              "
             >
               <Check
                 class="icon"

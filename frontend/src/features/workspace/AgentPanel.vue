@@ -1,8 +1,14 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
+import { useRouter } from "vue-router";
 import Button from "../../components/ui/Button.vue";
 import { ApiError, api } from "../../types/api";
 import { unwrap } from "../../stores/personas";
+import { useChats, type WorkOrderDraft } from "../../stores/chats";
+import { useFactory } from "../../stores/factory";
+import { useSession } from "../../stores/session";
+import NewWorkOrderDrawer from "../factory/work-orders/NewWorkOrderDrawer.vue";
+import { woPathFor } from "../projects/rail";
 import type { Delivery, Persona } from "../../types/workspace";
 import {
   initial,
@@ -14,29 +20,77 @@ import {
 const props = defineProps<{
   chatId: string;
   personas: Persona[];
-  refreshKey: unknown;
+  refreshKey: string;
+  projectId?: string;
+  draftBlocker?: string;
 }>();
 const emit = defineEmits<{ remove: []; error: [message: string] }>();
+const store = useChats(),
+  factory = useFactory(),
+  session = useSession(),
+  router = useRouter();
 const deliveries = ref<Delivery[]>([]),
-  available = ref(true);
+  available = ref(true),
+  confirming = ref(false),
+  drafting = ref(false),
+  saved = ref<WorkOrderDraft | null>(null),
+  drawerOpen = ref(false);
+let abort: AbortController | undefined;
 
-const origin = (d: Delivery) =>
-  d.origin === "user"
-    ? "You"
-    : d.origin.startsWith("gateway")
-      ? d.origin
-      : d.origin;
+const origin = (d: Delivery) => (d.origin === "user" ? "You" : d.origin);
 async function load() {
+  const id = props.chatId;
   try {
-    deliveries.value = unwrap<Delivery>(
-      await api.get<unknown>(`/api/v1/chats/${props.chatId}/deliveries`),
+    const r = unwrap<Delivery>(
+      await api.get<unknown>(`/api/v1/chats/${id}/deliveries`),
       "deliveries",
     );
+    if (id !== props.chatId) return;
+    deliveries.value = r;
     available.value = true;
   } catch (e) {
-    if (e instanceof ApiError && e.status === 404) available.value = false;
+    if (id === props.chatId && e instanceof ApiError && e.status === 404)
+      available.value = false;
   }
 }
+async function startSdlc() {
+  if (props.draftBlocker || drafting.value) return;
+  if (saved.value) {
+    drawerOpen.value = true;
+    return;
+  }
+  const ctl = (abort = new AbortController());
+  drafting.value = true;
+  try {
+    const d = await store.draftWorkOrder(props.chatId, ctl.signal);
+    if (ctl.signal.aborted) return;
+    saved.value = d;
+    drawerOpen.value = true;
+  } catch (e) {
+    if (!ctl.signal.aborted)
+      emit("error", e instanceof Error ? e.message : String(e));
+  } finally {
+    if (abort === ctl) drafting.value = false;
+  }
+}
+function created(r: { id: string; planningError: string }) {
+  saved.value = null;
+  drawerOpen.value = false;
+  void router.push({
+    path: woPathFor(factory.workOrders, r.id),
+    query: r.planningError ? { planningError: r.planningError } : {},
+  });
+}
+watch(
+  () => props.chatId,
+  () => {
+    abort?.abort();
+    drafting.value = false;
+    saved.value = null;
+    drawerOpen.value = false;
+    confirming.value = false;
+  },
+);
 async function retry(d: Delivery) {
   try {
     await api.post(`/api/v1/chats/${props.chatId}/deliveries/${d.id}/retry`);
@@ -45,7 +99,7 @@ async function retry(d: Delivery) {
     emit("error", e instanceof Error ? e.message : String(e));
   }
 }
-watch(() => [props.chatId, props.refreshKey], load, { immediate: true });
+watch(() => `${props.chatId}|${props.refreshKey}`, load, { immediate: true });
 </script>
 <template>
   <aside class="lg-inspector" aria-label="Agent panel">
@@ -120,8 +174,51 @@ watch(() => [props.chatId, props.refreshKey], load, { immediate: true });
       </div>
       <p v-if="!deliveries.length" class="lg-hint">Nothing delivered yet.</p>
     </section>
-    <Button variant="danger" small @click="$emit('remove')"
-      >Delete thread</Button
-    >
+    <section v-if="session.canWrite" style="display: grid; gap: 6px">
+      <Button
+        small
+        data-test="start-sdlc"
+        :disabled="!!draftBlocker || drafting"
+        :title="draftBlocker"
+        @click="startSdlc"
+        >{{
+          drafting
+            ? "Drafting…"
+            : saved
+              ? "Open the draft"
+              : "Start the SDLC procedure"
+        }}</Button
+      >
+      <Button
+        v-if="!confirming"
+        variant="danger"
+        small
+        @click="confirming = true"
+        >Delete thread</Button
+      >
+      <span v-else style="display: flex; gap: 8px; align-items: center">
+        <span class="lg-hint">Delete this thread?</span>
+        <Button
+          variant="danger"
+          small
+          data-test="confirm-delete"
+          @click="$emit('remove')"
+          >Delete</Button
+        >
+        <Button variant="ghost" small @click="confirming = false"
+          >Cancel</Button
+        >
+      </span>
+    </section>
+    <NewWorkOrderDrawer
+      v-if="drawerOpen && saved"
+      open
+      :project-i-d="projectId"
+      :prefill="saved"
+      :source-chat-i-d="chatId"
+      @edit="saved = $event"
+      @close="drawerOpen = false"
+      @created="created"
+    />
   </aside>
 </template>

@@ -21,9 +21,31 @@ const form = reactive<PersonaDraft>({ ...props.initial });
 const servers = ref<McpServer[]>([]);
 const levels = Object.keys(permissionLabel) as PermissionLevel[];
 
+const touched = ref(
+  !!props.initial.soul && props.initial.soul !== props.defaultSoul,
+);
+const resolved = () =>
+  props.defaultSoul?.replace(/\{name\}/g, form.name.trim() || "your agent") ??
+  "";
+function sync() {
+  if (!touched.value && props.defaultSoul !== undefined) form.soul = resolved();
+}
+function reset() {
+  touched.value = false;
+  sync();
+}
+sync();
+watch(() => [form.name, props.defaultSoul], sync);
 watch(
-  () => props.initial,
-  (v) => Object.assign(form, v),
+  () => personas.harnesses,
+  () => {
+    if (form.harness) return;
+    const first =
+      personas.harnesses.find((h) => h.state === "signed_in") ??
+      personas.harnesses.find((h) => h.installed);
+    if (first) form.harness = first.id;
+  },
+  { immediate: true },
 );
 const models = computed(() =>
   chats.models.filter((m) => m.harness === form.harness),
@@ -53,12 +75,6 @@ onMounted(() => {
     .get<unknown>("/api/v1/mcp-servers")
     .then((r) => (servers.value = unwrap<McpServer>(r, "servers")))
     .catch(() => undefined);
-  if (!form.harness) {
-    const first =
-      personas.harnesses.find((h) => h.state === "signed_in") ??
-      personas.harnesses.find((h) => h.installed);
-    if (first) form.harness = first.id;
-  }
 });
 </script>
 <template>
@@ -69,14 +85,19 @@ onMounted(() => {
     </label>
     <label
       >Soul
-      <textarea v-model="form.soul" class="lg-field" required></textarea>
+      <textarea
+        v-model="form.soul"
+        class="lg-field"
+        required
+        @input="touched = true"
+      ></textarea>
     </label>
     <div v-if="defaultSoul !== undefined">
       <Button
         small
         type="button"
-        :disabled="form.soul === defaultSoul"
-        @click="form.soul = defaultSoul"
+        :disabled="form.soul === resolved()"
+        @click="reset"
         >Reset to default</Button
       >
     </div>

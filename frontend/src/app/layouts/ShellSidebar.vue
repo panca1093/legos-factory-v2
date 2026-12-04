@@ -28,12 +28,16 @@ const activeSpace = computed(() =>
   route.name === "thread" ? String(route.params.projectId) : "",
 );
 const pending = (c: Chat) =>
-  Math.max(
-    c.pending_approvals ?? 0,
-    (chats.messages[c.id] ?? [])
-      .flatMap((m) => m.permissions ?? [])
-      .filter((p) => p.state === "pending" || p.state === "answering").length,
-  );
+  c.id in chats.messages
+    ? new Set(
+        [
+          ...chats.messages[c.id].flatMap((m) => m.permissions ?? []),
+          ...(chats.held[c.id] ?? []),
+        ]
+          .filter((p) => p.state === "pending" || p.state === "answering")
+          .map((p) => p.id),
+      ).size
+    : (c.pending_approvals ?? 0);
 const spaces = computed(() => {
   const by = new Map<string, Chat[]>();
   for (const c of chats.chats) {

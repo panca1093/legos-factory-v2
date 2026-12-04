@@ -19,7 +19,7 @@ import { api, ApiError } from "../../../services/api/client";
 import { useFactory } from "../../../stores/factory";
 import { useSession } from "../../../stores/session";
 import type { LocalGh, LocalInspect } from "../../../types/api";
-const props = defineProps<{ open: boolean }>();
+const props = defineProps<{ open: boolean; start?: "clone" }>();
 const emit = defineEmits<{ close: []; created: [string] }>();
 type Step =
   | "probing"
@@ -119,7 +119,7 @@ function reset() {
 async function probe() {
   try {
     gh.value = await api.get<LocalGh>("/api/v1/local/gh");
-    step.value = "home";
+    step.value = props.start ?? "home";
   } catch {
     step.value = "manual";
   }

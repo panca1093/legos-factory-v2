@@ -27,6 +27,7 @@ export const usePersonas = defineStore("personas", {
     harnesses: [] as Harness[],
     loaded: false,
     failed: false,
+    harnessError: "",
   }),
   getters: {
     byId: (s) => (id?: string) => s.personas.find((p) => p.id === id),
@@ -61,8 +62,10 @@ export const usePersonas = defineStore("personas", {
           await api.get<unknown>("/api/v1/harnesses"),
           "harnesses",
         ).map((h) => ({ ...h, used_by: h.used_by ?? [] }));
-      } catch {
+        this.harnessError = "";
+      } catch (e) {
         this.harnesses = [];
+        this.harnessError = e instanceof Error ? e.message : String(e);
       }
     },
     async create(draft: PersonaDraft) {

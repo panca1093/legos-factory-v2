@@ -35,7 +35,10 @@ const items = computed<Item[]>(() => [
   {
     group: "Actions",
     label: "Add folder as space…",
-    run: () => (ui.addSpaceOpen.value = true),
+    run: () => {
+      ui.addSpaceStart.value = "";
+      ui.addSpaceOpen.value = true;
+    },
   },
   { group: "Actions", label: "New thread", run: go("/start") },
   { group: "Actions", label: "Open Factory settings", run: go("/settings") },
@@ -81,7 +84,8 @@ const results = computed(() => {
         `${i.label} ${i.hint ?? ""}`.toLowerCase().includes(q),
       )
     : items.value.filter((i) => i.group !== "Work orders");
-  return hit.slice(0, 40);
+  const seen: Record<string, number> = {};
+  return hit.filter((i) => (seen[i.group] = (seen[i.group] ?? 0) + 1) <= 8);
 });
 const groups = computed(() => {
   const out: { name: string; items: { item: Item; index: number }[] }[] = [];

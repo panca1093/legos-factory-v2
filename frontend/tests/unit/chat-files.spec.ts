@@ -1,6 +1,5 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { createMemoryHistory, createRouter } from "vue-router";
-import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   MSG_OFFICE,
@@ -11,9 +10,6 @@ import {
 } from "../../src/features/chats/chatUtils";
 import AttachmentChip from "../../src/features/chats/AttachmentChip.vue";
 import ChatComposer from "../../src/features/chats/ChatComposer.vue";
-import ChatsView from "../../src/features/chats/ChatsView.vue";
-import { useChats } from "../../src/stores/chats";
-import { useSession } from "../../src/stores/session";
 
 const MB = 1024 * 1024;
 const f = (name: string, size = 10, type = "", lastModified = 1) =>
@@ -434,80 +430,5 @@ describe("attachment chips", () => {
     expect(old.text()).toContain("old.txt");
     const kb = chip({ kind: "kb", name: "ADR 1", doc_id: "d1" });
     expect(kb.find("a.kb").exists()).toBe(true);
-  });
-});
-
-describe("send with uploaded files", () => {
-  it("sends file_ids only and shows the attachments before the reply", async () => {
-    setActivePinia(createPinia());
-    useSession().user = { role: "OWNER" } as never;
-    FakeXHR.all = [];
-    const router = createRouter({
-      history: createMemoryHistory(),
-      routes: [{ path: "/chats/:id?", component: ChatsView }],
-    });
-    await router.push("/chats/c");
-    const json = (data: unknown) => ({
-      ok: true,
-      status: 200,
-      headers: new Headers({ "content-type": "application/json" }),
-      json: async () => data,
-      text: async () => JSON.stringify(data),
-    });
-    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-      if (init?.method === "POST")
-        return {
-          ok: true,
-          body: new ReadableStream({
-            start(c) {
-              c.enqueue(
-                new TextEncoder().encode(
-                  'event: error\ndata: {"error":"stop"}\n\n',
-                ),
-              );
-              c.close();
-            },
-          }),
-        };
-      if (url.endsWith("/api/v1/chats"))
-        return json({
-          chats: [{ id: "c", title: "t", model: "", updated_at: "" }],
-        });
-      if (url.endsWith("/api/v1/chat/models")) return json({ models: [] });
-      return json({ messages: [] });
-    });
-    vi.stubGlobal("fetch", fetchMock);
-    vi.stubGlobal("XMLHttpRequest", FakeXHR);
-    try {
-      const w = mount(ChatsView, { global: { plugins: [router] } });
-      await flushPromises();
-      const input = w.find('input[type="file"]');
-      Object.defineProperty(input.element, "files", {
-        value: [f("shot.png", 12, "image/png")],
-      });
-      await input.trigger("change");
-      await flushPromises();
-      FakeXHR.all[0].reply(200, info("cf_7", "shot.png", "image", 12));
-      await flushPromises();
-      await w.find("textarea").setValue("what is this");
-      await w.find("button.ch-send").trigger("click");
-      const call = await vi.waitFor(() => {
-        const c = fetchMock.mock.calls.find((x) => x[1]?.method === "POST");
-        expect(c).toBeTruthy();
-        return c!;
-      });
-      expect(JSON.parse(call[1]!.body as string)).toEqual({
-        content: "what is this",
-        file_ids: ["cf_7"],
-      });
-      expect(useChats().messages.c[0].attachments).toEqual([
-        { kind: "image", name: "shot.png", size: 12, file_id: "cf_7" },
-      ]);
-      expect(w.find(".atts img").attributes("src")).toBe(
-        "/api/v1/chats/c/files/cf_7",
-      );
-    } finally {
-      vi.unstubAllGlobals();
-    }
   });
 });

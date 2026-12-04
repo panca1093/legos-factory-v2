@@ -12,6 +12,7 @@ const sideOpen = ref(read());
 const panelOpen = ref(false);
 const paletteOpen = ref(false);
 const addSpaceOpen = ref(false);
+const addSpaceStart = ref<"" | "clone">("");
 
 watch(sideOpen, (open) => {
   try {
@@ -26,4 +27,5 @@ export const useWorkspaceUi = () => ({
   panelOpen,
   paletteOpen,
   addSpaceOpen,
+  addSpaceStart,
 });

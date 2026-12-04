@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
   Check,
@@ -50,6 +50,10 @@ const starters = [
   "Find the riskiest part of this code",
 ];
 
+function openAdd(start: "" | "clone" = "") {
+  ui.addSpaceStart.value = start;
+  ui.addSpaceOpen.value = true;
+}
 function chooseSpace(id: string) {
   space.value = id;
   try {
@@ -74,6 +78,10 @@ function initSpace() {
 }
 watch(() => [route.query.space, factory.projects.length], initSpace);
 onMounted(initSpace);
+onBeforeUnmount(() => {
+  if (started)
+    void started.then((id) => store.remove(id)).catch(() => undefined);
+});
 
 function ensureChat() {
   return (started ??= store
@@ -172,11 +180,11 @@ async function send(p: {
               :style="{ opacity: p.id === space ? 1 : 0 }"
             />{{ p.name }}
           </button>
-          <button type="button" @click="ui.addSpaceOpen.value = true">
+          <button type="button" @click="openAdd()">
             <FolderPlus class="icon" />Add folder as space…
             <span class="lg-kbd"><kbd>⌘</kbd><kbd>O</kbd></span>
           </button>
-          <button type="button" @click="ui.addSpaceOpen.value = true">
+          <button type="button" @click="openAdd('clone')">
             <GitFork class="icon" />Clone a repository…
           </button>
         </Popover>

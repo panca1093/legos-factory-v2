@@ -5,9 +5,8 @@ import {
   type ChatPermission,
   type ChatPermissionDecision,
 } from "../types/api";
-import type { SessionInfo } from "../features/chats/sessionRail";
 import { streamChat, type ChatStreamBody } from "../services/api/chatStream";
-import type { ChatRoute } from "../types/workspace";
+import type { Approval, ChatRoute } from "../types/workspace";
 
 export type ChatAttachment =
   | {
@@ -97,6 +96,7 @@ export const useChats = defineStore("chats", {
     messages: {} as Record<string, ChatMessage[]>,
     busy: {} as Record<string, boolean>,
     lastBody: {} as Record<string, ChatStreamBody>,
+    held: {} as Record<string, ChatPermission[]>,
   }),
   actions: {
     async refresh() {
@@ -139,27 +139,12 @@ export const useChats = defineStore("chats", {
         signal,
       );
     },
-    async sessionInfo(id: string) {
-      const r = await api.get<SessionInfo>(`/api/v1/chats/${id}/session`);
-      return {
-        ...r,
-        project: r.project && {
-          ...r.project,
-          worktrees: r.project.worktrees ?? [],
-          running: r.project.running ?? [],
-        },
-        context: r.context && {
-          ...r.context,
-          parts: r.context.parts ?? [],
-        },
-        mcp: (r.mcp ?? []).map((m) => ({ ...m, calls: m.calls ?? {} })),
-      };
-    },
     async remove(id: string) {
       await api.del(`/api/v1/chats/${id}`);
       this.chats = this.chats.filter((c) => c.id !== id);
       delete this.messages[id];
       delete this.lastBody[id];
+      delete this.held[id];
     },
     async loadMessages(id: string) {
       const token = bump(id);
@@ -169,20 +154,49 @@ export const useChats = defineStore("chats", {
       if (token === epoch.get(id) && !this.busy[id])
         this.messages[id] = r.messages ?? [];
     },
+    async loadApprovals(id: string) {
+      const r = await api.get<{ approvals?: Approval[] }>(
+        `/api/v1/chats/${id}/approvals`,
+      );
+      const shown = new Set(
+        (this.messages[id] ?? []).flatMap((m) =>
+          (m.permissions ?? []).map((p) => p.id),
+        ),
+      );
+      this.held[id] = (r.approvals ?? [])
+        .filter((a) => a.state === "pending" && !shown.has(a.id))
+        .map((a) => ({
+          id: a.id,
+          server: a.server,
+          tool: a.tool,
+          input: a.input ?? "",
+          state: "pending",
+          approval_id: a.id,
+          ...(a.action ? { action: a.action } : {}),
+          ...(a.reason ? { reason: a.reason } : {}),
+          ...(a.taint_sources?.length
+            ? { taint_sources: a.taint_sources }
+            : {}),
+        }));
+    },
     async answerPermission(
       chatId: string,
       reqId: string,
       decision: ChatPermissionDecision,
     ) {
-      const p = this.messages[chatId]
-        ?.flatMap((m) => m.permissions ?? [])
-        .find((x) => x.id === reqId);
+      const p = [
+        ...(this.messages[chatId] ?? []).flatMap((m) => m.permissions ?? []),
+        ...(this.held[chatId] ?? []),
+      ].find((x) => x.id === reqId);
       if (!p || p.state !== "pending") return;
       p.state = "answering";
       try {
         await api.post(`/api/v1/chats/${chatId}/permissions/${reqId}`, {
           decision,
         });
+        if (this.held[chatId]?.includes(p))
+          p.state = decision === "deny" ? "denied" : "allowed";
+        void this.refresh().catch(() => undefined);
       } catch (e) {
         if (p.state === "answering")
           p.state =
@@ -329,6 +343,7 @@ export const useChats = defineStore("chats", {
                 d.outcome === "expired")
             )
               p.state = d.outcome;
+            void this.refresh().catch(() => undefined);
           } else if (event === "title" && d.title)
             this.chats = this.chats.map((c) =>
               c.id === id ? { ...c, title: d.title as string } : c,

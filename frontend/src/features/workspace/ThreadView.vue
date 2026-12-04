@@ -14,11 +14,13 @@ import { chatTitle, type ChatUpload } from "../chats/chatUtils";
 import "../chats/chats.css";
 import AgentPanel from "./AgentPanel.vue";
 import AgentReply from "./AgentReply.vue";
+import HeldApproval from "./HeldApproval.vue";
 import {
   GENERAL_SPACE,
   initial,
   personaColor,
   routeChipText,
+  threadPath,
 } from "./workspace";
 
 const store = useChats(),
@@ -81,6 +83,29 @@ const threadPersonas = computed(() => {
     ? [only.value]
     : hit;
 });
+const held = computed(() => {
+  const shown = new Set(
+    messages.value.flatMap((m) => (m.permissions ?? []).map((p) => p.id)),
+  );
+  return (store.held[chatId.value] ?? []).filter((p) => !shown.has(p.id));
+});
+const heldPersona = computed(() =>
+  personaOf([...messages.value].reverse().find((m) => m.role === "assistant")),
+);
+const draftBlocker = computed(() =>
+  !session.canWrite
+    ? "You have read-only access."
+    : !chat.value?.project_id
+      ? "Choose a space first."
+      : busy.value
+        ? "Wait for the reply to finish."
+        : !messages.value.some(
+              (m) =>
+                m.role === "assistant" && !m.pending && !m.error && m.content,
+            )
+          ? "Wait for a first reply before capturing the conversation."
+          : "",
+);
 const lastErrorId = computed(() => {
   const last = messages.value.at(-1);
   return last?.role === "assistant" && last.error && !busy.value ? last.id : 0;
@@ -163,6 +188,7 @@ watch(
     if (!id) return;
     try {
       if (!store.busy[id]) await store.loadMessages(id);
+      await store.loadApprovals(id).catch(() => undefined);
       toBottom();
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) {
@@ -170,6 +196,15 @@ watch(
         toast("That thread no longer exists");
       } else fail(e);
     }
+  },
+  { immediate: true },
+);
+watch(
+  () => [chat.value?.id, chat.value?.project_id],
+  () => {
+    const c = chat.value;
+    if (c && c.id === chatId.value && route.path !== threadPath(c))
+      void router.replace(threadPath(c));
   },
   { immediate: true },
 );
@@ -250,6 +285,13 @@ onMounted(() => {
               @retry="retry"
             />
           </template>
+          <HeldApproval
+            v-for="p in held"
+            :key="p.id"
+            :permission="p"
+            :persona="heldPersona"
+            @answer="(d) => answer(p.id, d)"
+          />
         </div>
       </div>
       <div class="lg-dock">
@@ -270,7 +312,9 @@ onMounted(() => {
       v-if="ui.panelOpen.value"
       :chat-id="chatId"
       :personas="threadPersonas"
-      :refresh-key="[busy, messages.length]"
+      :refresh-key="`${busy}:${messages.length}`"
+      :project-id="chat?.project_id"
+      :draft-blocker="draftBlocker"
       @remove="remove"
       @error="toast"
     />

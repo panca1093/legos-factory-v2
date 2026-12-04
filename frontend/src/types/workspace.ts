@@ -1,6 +1,6 @@
 export type PermissionLevel = "full" | "edits" | "ask";
 export type PersonaStatus = "working" | "waiting" | "ready";
-export type HarnessId = "claude" | "codex" | "opencode" | "agy";
+export type HarnessId = "claude" | "codex" | "opencode" | "antigravity";
 
 export interface Persona {
   id: string;
@@ -8,7 +8,7 @@ export interface Persona {
   color: string;
   soul: string;
   template: string;
-  harness: string;
+  harness: HarnessId;
   model: string;
   permission: PermissionLevel;
   mcp_allow: string[];
@@ -21,9 +21,10 @@ export interface Persona {
 
 export type PersonaDraft = Pick<
   Persona,
-  "name" | "color" | "soul" | "harness" | "model" | "permission"
-> &
-  Partial<Pick<Persona, "template" | "mcp_allow" | "skills">>;
+  "name" | "color" | "soul" | "model" | "permission"
+> & { harness: HarnessId | "" } & Partial<
+    Pick<Persona, "template" | "mcp_allow" | "skills">
+  >;
 
 export interface Template {
   id: string;
@@ -35,9 +36,10 @@ export interface Template {
 }
 
 export interface Harness {
-  id: string;
+  id: HarnessId;
   name: string;
   cli: string;
+  login_cmd?: string;
   installed: boolean;
   signed_in: boolean;
   state: "signed_in" | "signed_out" | "missing";
@@ -83,10 +85,13 @@ export interface Approval {
   action: string;
   server: string;
   tool: string;
+  input?: string;
   class: string;
   reason: string;
   taint_sources: string[];
   state: "pending" | "approved" | "denied" | "expired";
+  decided_at?: string;
+  created_at?: string;
 }
 
 export type RouteReason = "picked" | "thread" | "greeting order" | "only agent";

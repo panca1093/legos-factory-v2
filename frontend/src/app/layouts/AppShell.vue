@@ -60,7 +60,10 @@ function shortcut(e: KeyboardEvent) {
     k: () => (ui.paletteOpen.value = !ui.paletteOpen.value),
     ",": () => void router.push("/settings"),
     n: () => void router.push("/start"),
-    o: () => (ui.addSpaceOpen.value = true),
+    o: () => {
+      ui.addSpaceStart.value = "";
+      ui.addSpaceOpen.value = true;
+    },
   };
   if (!target[key]) return;
   e.preventDefault();
@@ -170,10 +173,12 @@ async function logout() {
   <AddProjectDialog
     v-if="ui.addSpaceOpen.value"
     :open="ui.addSpaceOpen.value"
+    :start="ui.addSpaceStart.value || undefined"
     @close="ui.addSpaceOpen.value = false"
     @created="
       (id) => {
         ui.addSpaceOpen.value = false;
+        ui.addSpaceStart.value = '';
         router.push({ path: '/start', query: { space: id } });
       }
     "

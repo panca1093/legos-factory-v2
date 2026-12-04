@@ -4,7 +4,7 @@ import { RouterLink, useRouter } from "vue-router";
 import Button from "../../components/ui/Button.vue";
 import { api, type AgentsResponse } from "../../types/api";
 import { usePersonas } from "../../stores/personas";
-import type { PersonaDraft } from "../../types/workspace";
+import type { Harness, HarnessId, PersonaDraft } from "../../types/workspace";
 import AgentForm from "./AgentForm.vue";
 
 const personas = usePersonas(),
@@ -23,10 +23,19 @@ const initial = computed<PersonaDraft>(() => ({
   color: tpl.value?.color ?? "brand",
   soul: tpl.value?.soul ?? "",
   template: "default",
-  harness: harness.value,
+  harness: harness.value as HarnessId,
   model: "",
   permission: tpl.value?.permission ?? "edits",
 }));
+
+const loginCmds: Record<string, string> = {
+  claude: "claude auth login",
+  codex: "codex login --device-auth",
+  opencode: "opencode auth login --standalone",
+  antigravity: "agy acp --login",
+};
+const loginCmd = (h: Harness) =>
+  h.login_cmd || loginCmds[h.id] || `${h.cli} login`;
 
 async function refresh() {
   loading.value = true;
@@ -115,7 +124,7 @@ async function create(draft: PersonaDraft) {
               >
             </div>
             <p v-if="open[h.id] === 'login'" class="lg-hint">
-              Run <code class="lg-cmd">{{ h.cli }} login</code> in a terminal,
+              Run <code class="lg-cmd">{{ loginCmd(h) }}</code> in a terminal,
               then
               <button type="button" class="btn small text" @click="refresh">
                 check again</button
@@ -139,7 +148,10 @@ async function create(draft: PersonaDraft) {
           </div>
           <p v-if="!personas.harnesses.length" class="lg-hint">
             {{
-              loading ? "Looking for agent CLIs…" : "No agent CLI was detected."
+              loading
+                ? "Looking for agent CLIs…"
+                : personas.harnessError ||
+                  "No agent CLI was detected. Install one, then check again."
             }}
             <button type="button" class="btn small text" @click="refresh">
               Check again
@@ -151,9 +163,6 @@ async function create(draft: PersonaDraft) {
             >Use an API key instead</RouterLink
           >
         </p>
-        <div v-if="!personas.harnesses.length && !loading">
-          <Button small @click="use('')">Continue without a CLI</Button>
-        </div>
       </template>
       <template v-else>
         <h1 class="lg-display" style="margin: 0; font-weight: 500">
