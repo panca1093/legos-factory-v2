@@ -1,5 +1,6 @@
 import type { Chat, ChatStep } from "../../stores/chats";
 import type {
+  HarnessId,
   Persona,
   PermissionLevel,
   RouteReason,
@@ -56,6 +57,41 @@ export function stepKind(s: Pick<ChatStep, "name" | "class">): Kind {
     return "read";
   return "other";
 }
+
+const VERB: Record<Kind, string> = {
+  command: "shell",
+  edit: "edit",
+  read: "read",
+  other: "",
+};
+// Harness titles like "File README.md" repeat the target; show verb + target like the prototype.
+export function stepLabel(s: ChatStep) {
+  const kind = stepKind(s);
+  const first = s.name.trim().split(/\s+/)[0].toLowerCase();
+  const verb =
+    kind === "read" && /^(grep|glob|search|find)/.test(first)
+      ? "search"
+      : VERB[kind];
+  if (!verb) {
+    const arg = s.target && !s.name.includes(s.target) ? s.target : "";
+    return { verb: s.name, arg };
+  }
+  return {
+    verb,
+    arg:
+      s.target ||
+      s.name.replace(/^(file|read|view|edit|write|bash|shell|run)\s+/i, ""),
+  };
+}
+
+export const harnessName: Record<HarnessId, string> = {
+  claude: "Claude Code",
+  codex: "Codex",
+  opencode: "OpenCode",
+  antigravity: "Antigravity",
+};
+
+export const modelLabel = (id: string) => id.split("/").pop() ?? id;
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 

@@ -6,8 +6,10 @@ import ShellSidebar from "../../src/app/layouts/ShellSidebar.vue";
 import ChatComposer from "../../src/features/chats/ChatComposer.vue";
 import HeldApproval from "../../src/features/workspace/HeldApproval.vue";
 import {
+  modelLabel,
   pickerLabel,
   routeChipText,
+  stepLabel,
   threadPath,
   workSummary,
 } from "../../src/features/workspace/workspace";
@@ -114,6 +116,32 @@ describe("work log summary", () => {
   });
   it("is empty without steps", () => {
     expect(workSummary([])).toBe("");
+  });
+
+  it("labels steps as verb + target, without repeating the target", () => {
+    const step = (name: string, target = "", cls?: string) =>
+      stepLabel({ name, target, failed: false, class: cls });
+    expect(step("File README.md", "README.md", "read")).toEqual({
+      verb: "read",
+      arg: "README.md",
+    });
+    expect(step("File Makefile", "", "read")).toEqual({
+      verb: "read",
+      arg: "Makefile",
+    });
+    expect(step("git status -sb", "", "shell_readonly")).toEqual({
+      verb: "shell",
+      arg: "git status -sb",
+    });
+    expect(step("grep retry", "backend", "read")).toEqual({
+      verb: "search",
+      arg: "backend",
+    });
+    expect(step("github__get_pr", "#121")).toEqual({
+      verb: "github__get_pr",
+      arg: "#121",
+    });
+    expect(modelLabel("antigravity/gemini-4-neon")).toBe("gemini-4-neon");
   });
 });
 

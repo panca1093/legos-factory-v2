@@ -16,7 +16,10 @@ import HeldApproval from "./HeldApproval.vue";
 import {
   initial,
   personaColor,
+  harnessName,
+  modelLabel,
   pullRequestLink,
+  stepLabel,
   workSummary,
 } from "./workspace";
 
@@ -53,8 +56,11 @@ const waiting = computed(
     <div class="lg-turn">
       <div v-if="persona" class="lg-turn-who">
         <b>{{ persona.name }}</b>
-        <span v-if="persona.model || message.usage?.model" class="lg-hint"
-          >· {{ message.usage?.model || persona.model }}</span
+        <span class="lg-hint"
+          >· {{ harnessName[persona.harness] ?? persona.harness
+          }}<template v-if="message.usage?.model || persona.model">
+            · {{ modelLabel(message.usage?.model || persona.model) }}</template
+          ></span
         >
       </div>
       <details v-if="message.thinking" class="lg-think" data-test="thinking">
@@ -74,8 +80,7 @@ const waiting = computed(
         <summary>
           <span data-test="worklog-summary">{{
             summary || `Used ${steps.length} tools`
-          }}</span
-          ><ChevronRight class="icon lg-chev" aria-hidden="true" />
+          }}</span><ChevronRight class="icon lg-chev" aria-hidden="true" />
         </summary>
         <div class="steps">
           <div
@@ -95,15 +100,12 @@ const waiting = computed(
                 class="icon"
               />
             </span>
-            <span v-if="s.class" class="cls">{{
-              s.class.replace("_", " ")
-            }}</span>
-            <b class="lg-step-name" :title="s.name">{{ s.name }}</b>
+            <b class="lg-step-name" :title="s.name">{{ stepLabel(s).verb }}</b>
             <span
-              v-if="s.target && !s.name.includes(s.target)"
+              v-if="stepLabel(s).arg"
               class="lg-step-arg"
-              :title="s.target"
-              >{{ s.target }}</span
+              :title="stepLabel(s).arg"
+              >{{ stepLabel(s).arg }}</span
             >
           </div>
         </div>

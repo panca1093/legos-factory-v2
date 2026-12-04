@@ -23,6 +23,7 @@ import type { ChatModel } from "../../stores/chats";
 import type { PermissionLevel, Persona } from "../../types/workspace";
 import {
   initial,
+  modelLabel,
   permissionLabel,
   personaColor,
   pickerLabel,
@@ -119,7 +120,15 @@ const agentModels = computed(() => {
   const real = props.models.filter((m) => m.id);
   const h = picked.value?.harness;
   const scoped = h ? real.filter((m) => !m.harness || m.harness === h) : real;
-  return [{ id: "", name: "Default model" }, ...(scoped.length ? scoped : real)];
+  return [
+    { id: "", name: "Default model" },
+    ...(scoped.length ? scoped : real),
+  ];
+});
+const agentModelName = computed(() => {
+  const id = picked.value?.model ?? "";
+  if (!id) return "Default model";
+  return agentModels.value.find((m) => m.id === id)?.name ?? modelLabel(id);
 });
 const permLevels: PermissionLevel[] = ["ask", "edits", "full"];
 function addLink() {
@@ -502,9 +511,7 @@ defineExpose({
                 :disabled="locked"
                 :title="picked.model || 'Default model'"
                 @click="toggle"
-                ><span class="ch-meta-txt">{{
-                  picked.model || "Default model"
-                }}</span
+                ><span class="ch-meta-txt">{{ agentModelName }}</span
                 ><ChevronDown class="icon" aria-hidden="true"
               /></Button>
             </template>
