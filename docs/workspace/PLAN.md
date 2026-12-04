@@ -96,7 +96,7 @@ Status: draft, 2026-12-04. Implements `SPEC.md` with `ARCHITECTURE.md`. Replaces
 |---|---|
 | `sdlc-procedure` skill starts a work order from a thread; progress as output cards | A thread request ends with a PR card |
 | Foundation milestones (F05, F08–F11) run inside the procedure | Existing state-machine tests pass |
-| Migration of existing work orders and playbooks (SPEC §10 Q3); remove extra-login and API-key account code (W09) | Import test on a copy of the owner's store |
+| Migration of existing work orders and playbooks (SPEC §10 Q3); remove extra-login code, keep API-key accounts (W09) | Import test on a copy of the owner's store |
 | Cutover: `master` becomes the default branch; the web app is archived | Default branch switched; release published |
 
 ## After v1

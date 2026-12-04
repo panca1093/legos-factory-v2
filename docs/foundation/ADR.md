@@ -66,7 +66,7 @@ No translation proxy or router: models without an Anthropic-compatible endpoint 
 
 ## ADR-F04: Credentials are API keys or subscription tokens; models derive from them
 
-> Superseded by ADR-W09 (2026-12-04).
+> Narrowed by ADR-W09 (2026-12-04): no extra logins; the CLI's own session or an API key.
 
 **Decision:**
 - A credential is either an API key or a subscription token obtained by the
@@ -248,10 +248,10 @@ Context: `docs/workspace/POSITION.md`. Product: `docs/workspace/SPEC.md`. Design
 
 **Why:** the workspace replaces the web app's shape (desktop, new model); a separate trunk keeps the web app shippable meanwhile.
 
-## ADR-W09: Legos uses the CLI's existing session; it stores no logins
+## ADR-W09: Legos uses the CLI's existing session or an API key; no extra logins
 
-**Decision:** an agent runs its harness on the session the owner already has in that CLI (`~/.claude`, `~/.codex`, …). Legos adds no extra logins, keeps no per-account CLI homes and accepts no API keys. A signed-out CLI shows its own login command. Supersedes F04 and the per-account and API-key account features of the web app.
+**Decision:** an agent runs its harness on the session the owner already has in that CLI (`~/.claude`, `~/.codex`, …), or on an API-key account. Legos adds no extra CLI logins (no second subscription session per harness). A signed-out CLI shows its own login command. API keys stay: stored encrypted in the database, each with a private CLI config home under `api-keys/`. Narrows F04.
 
-**Why:** one person, one machine, one session per CLI; extra logins and keys added setup and state without a need (owner, 2026-12-04).
+**Why:** one person, one machine, one session per CLI; extra logins added setup and state without a need. API keys are kept for providers and models a subscription does not cover (owner, 2026-12-04).
 
-**Consequence:** the `accounts/` directory and the account and API-key code paths are removed in the cutover stage; logs and model files live under `~/Library`, not in the data directory.
+**Consequence:** the extra-login account code is removed in the cutover stage; API-key accounts move from `accounts/` to `api-keys/`. Logs and model files live under `~/Library`, not in the data directory.
