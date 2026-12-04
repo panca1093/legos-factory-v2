@@ -68,6 +68,7 @@ Crash and restart: deliveries without a result are reconciled by id. A delivery 
 ├── secret.key              ← unchanged; encrypts API keys in the database
 ├── api-keys/<harness>/<id>/ ← private CLI config home per API-key account
 ├── agents/<agent-id>/      ← per-agent state: session handles, soul history, memory exports
+├── skills/<skill-id>/      ← installed skills (SKILL.md folders)
 ├── spaces/<space-id>/      ← per-space app data
 │   ├── attachments/        ← was chat-files/
 │   └── worktrees/          ← was worktrees/ (SDLC procedure runs)
@@ -77,6 +78,7 @@ Crash and restart: deliveries without a result are reconciled by id. A delivery 
   Outside the data directory, things that belong to the app, not the owner:
   - logs: `~/Library/Logs/Legos/` (readable in Console.app)
   - ONNX models: `~/Library/Caches/Legos/models/` (downloaded again when missing)
+  - skill source checkouts (git, marketplaces): `~/Library/Caches/Legos/sources/`
 
   At cutover, API-key accounts move from `accounts/` to `api-keys/`; extra-login homes and `logs/` go to `legacy/`.
 
