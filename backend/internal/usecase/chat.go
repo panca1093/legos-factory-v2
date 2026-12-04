@@ -94,6 +94,15 @@ type Chat struct {
 	Served func(ctx context.Context, userID, modelRef string) (served, host string)
 	// Account names the account serving a user's chat role, for usage records. nil records no account.
 	Account func(ctx context.Context, userID string) RunAccount
+	// Personas, when set, lets a chat be answered by one of the user's agents.
+	Personas interface {
+		List(ctx context.Context, u *model.User) ([]model.Persona, error)
+		Get(ctx context.Context, u *model.User, id string) (*model.Persona, error)
+	}
+	// PersonaRunner picks the harness and account environment for an agent's harness id; nil keeps the chat role's harness.
+	PersonaRunner func(ctx context.Context, userID, harness string) (h Harness, env, args []string, err error)
+	// PersonaAccount names the account serving a harness, for usage records.
+	PersonaAccount func(ctx context.Context, userID, harness string) RunAccount
 	// Dir is the empty directory chat agents run in.
 	Dir string
 	// Repo returns the project's checkout and its HEAD, refreshed first when asked; nil means chats never read code.
@@ -129,6 +138,7 @@ type chatPerm struct {
 // chatSession is a kept harness session; sha is set when it reads the project checkout at that commit; mcp fingerprints the MCP selection it started with.
 type chatSession struct {
 	id, projectID, sha, mcp string
+	persona                 string  // the agent's soul and model the session started with
 	h                       Harness // the harness holding the session
 }
 
@@ -151,9 +161,11 @@ type ChatKBRef struct {
 }
 
 type ChatSend struct {
-	Content string     `json:"content"`
-	FileIDs []string   `json:"file_ids"`
-	KB      *ChatKBRef `json:"kb"`
+	Content   string     `json:"content"`
+	FileIDs   []string   `json:"file_ids"`
+	KB        *ChatKBRef `json:"kb"`
+	PersonaID string     `json:"persona_id"` // the composer's pick for this message
+	IdemKey   string     `json:"idem_key"`
 }
 
 // ChatEvent is one step of a streamed turn: "user_message", "repo" when the turn reads
@@ -172,12 +184,24 @@ type ChatEvent struct {
 	Tool      string            // permission
 	Input     string            // permission: the call's input as JSON, cut to maxPermissionInput bytes
 	Outcome   string            // permission_resolved: allowed, denied or expired
+	PersonaID string            // route
+	Reason    string            // route: picked, thread, greeting order or only agent
 }
 
 func (c *Chat) Create(ctx context.Context, u *model.User, title, projectID, modelRef string) (*model.Chat, error) {
+	return c.CreateFor(ctx, u, title, projectID, modelRef, "")
+}
+
+// CreateFor is Create for a chat that starts with an agent (personaID) answering it.
+func (c *Chat) CreateFor(ctx context.Context, u *model.User, title, projectID, modelRef, personaID string) (*model.Chat, error) {
 	ctx = WithChatUser(ctx, u.ID)
 	if projectID != "" {
 		if err := c.Projects.Authorize(ctx, u, projectID); err != nil {
+			return nil, err
+		}
+	}
+	if personaID != "" {
+		if _, err := c.persona(ctx, u, personaID); err != nil {
 			return nil, err
 		}
 	}
@@ -193,7 +217,7 @@ func (c *Chat) Create(ctx context.Context, u *model.User, title, projectID, mode
 		return nil, err
 	}
 	now := time.Now()
-	ch := &model.Chat{ID: "chat_" + hex.EncodeToString(idb), UserID: u.ID, ProjectID: projectID, Title: truncateRunes(title, 200), Model: modelRef, CreatedAt: now, UpdatedAt: now}
+	ch := &model.Chat{ID: "chat_" + hex.EncodeToString(idb), UserID: u.ID, ProjectID: projectID, Title: truncateRunes(title, 200), Model: modelRef, PersonaID: personaID, CreatedAt: now, UpdatedAt: now}
 	if err := c.Store.Create(ctx, ch); err != nil {
 		return nil, err
 	}
@@ -263,6 +287,62 @@ func (c *Chat) Update(ctx context.Context, u *model.User, id string, title, mode
 		c.forget(id) // the session reads the old project's checkout, or none
 	}
 	return c.Store.Get(ctx, id)
+}
+
+// SetPersona makes personaID ("" clears it) the agent that answers the chat.
+func (c *Chat) SetPersona(ctx context.Context, u *model.User, id, personaID string) (*model.Chat, error) {
+	if _, err := c.own(ctx, u, id); err != nil {
+		return nil, err
+	}
+	if personaID != "" {
+		if _, err := c.persona(ctx, u, personaID); err != nil {
+			return nil, err
+		}
+	}
+	if !c.lock(id) {
+		return nil, ErrChatBusy
+	}
+	defer c.unlock(id)
+	if err := c.Store.SetPersona(ctx, id, personaID); err != nil {
+		return nil, err
+	}
+	c.forget(id) // the session started with the old agent's soul
+	return c.Store.Get(ctx, id)
+}
+
+func (c *Chat) persona(ctx context.Context, u *model.User, id string) (*model.Persona, error) {
+	if c.Personas == nil {
+		return nil, fmt.Errorf("%w: agents are not available", ErrInvalid)
+	}
+	return c.Personas.Get(ctx, u, id)
+}
+
+// route picks the agent that answers: the explicit pick, the chat's own agent, else the lowest greeting rank. nil means no agent, the legacy chat.
+func (c *Chat) route(ctx context.Context, u *model.User, ch *model.Chat, explicit string) (*model.Persona, string, error) {
+	if c.Personas == nil {
+		return nil, "", nil
+	}
+	if explicit != "" {
+		p, err := c.Personas.Get(ctx, u, explicit)
+		return p, "picked", err
+	}
+	if ch.PersonaID != "" {
+		p, err := c.Personas.Get(ctx, u, ch.PersonaID)
+		if err == nil {
+			return p, "thread", nil
+		}
+		if !errors.Is(err, model.ErrPersonaNotFound) {
+			return nil, "", err
+		}
+	}
+	ps, err := c.Personas.List(ctx, u)
+	if err != nil || len(ps) == 0 {
+		return nil, "", err
+	}
+	if len(ps) == 1 {
+		return &ps[0], "only agent", nil
+	}
+	return &ps[0], "greeting order", nil
 }
 
 func (c *Chat) Delete(ctx context.Context, u *model.User, id string) error {
@@ -538,8 +618,26 @@ func (c *Chat) Send(ctx context.Context, u *model.User, id string, in ChatSend, 
 		ch.ProjectID = ""
 		c.forget(id)
 	}
-	if allowed := c.allowedModels(ctx); ch.Model != "" && len(allowed) > 0 && !allowed[ch.Model] {
-		return fmt.Errorf("%w: model %q is no longer allowed; pick another one for this chat", ErrInvalid, ch.Model)
+	persona, reason, err := c.route(ctx, u, ch, in.PersonaID)
+	if err != nil {
+		return err
+	}
+	tch := ch // the chat as this turn runs it: an agent's model replaces the chat's
+	if persona != nil {
+		if persona.ID != ch.PersonaID {
+			if err := c.Store.SetPersona(ctx, id, persona.ID); err != nil {
+				return err
+			}
+			c.forget(id) // a kept session started with another soul
+		}
+		if persona.Model != "" {
+			cp := *ch
+			cp.Model = persona.Model
+			tch = &cp
+		}
+	}
+	if allowed := c.allowedModels(ctx); tch.Model != "" && len(allowed) > 0 && !allowed[tch.Model] {
+		return fmt.Errorf("%w: model %q is no longer allowed; pick another one for this chat", ErrInvalid, tch.Model)
 	}
 	recs, files, err := c.sendFiles(ctx, u, id, in.FileIDs)
 	if err != nil {
@@ -617,9 +715,20 @@ func (c *Chat) Send(ctx context.Context, u *model.User, id string, in ChatSend, 
 		return streamed.String()
 	}
 	send(ChatEvent{Kind: "user_message", Message: um})
-
-	acct := c.account(ctx, ch.UserID)
-	res, info, err := c.answer(ctx, gone, ch, history, prompt, files, func(t string) {
+	personaID := ""
+	acctFn := c.Account
+	if persona != nil {
+		personaID = persona.ID
+		send(ChatEvent{Kind: "route", PersonaID: persona.ID, Reason: reason})
+		if c.PersonaAccount != nil {
+			acctFn = func(ctx context.Context, userID string) RunAccount { return c.PersonaAccount(ctx, userID, persona.Harness) }
+		}
+	}
+	var acct RunAccount
+	if acctFn != nil {
+		acct = acctFn(ctx, ch.UserID)
+	}
+	res, info, err := c.answer(ctx, gone, tch, persona, history, prompt, files, func(t string) {
 		mu.Lock()
 		defer mu.Unlock()
 		if finished {
@@ -630,7 +739,7 @@ func (c *Chat) Send(ctx context.Context, u *model.User, id string, in ChatSend, 
 	}, send)
 	_ = c.Store.Touch(ctx, id)
 	if c.Usage != nil && (res.TokensIn != 0 || res.TokensOut != 0 || res.CostMicros != 0) {
-		provider, modelID := SplitModelRef(c.resolve(ctx, ch))
+		provider, modelID := SplitModelRef(c.resolve(ctx, tch))
 		rec := model.UsageRecord{
 			UserID: u.ID, Role: string(model.AgentChat), Provider: provider, Model: modelID,
 			TokensIn: res.TokensIn, TokensOut: res.TokensOut, CacheRead: res.CacheRead, CacheWrite: res.CacheWrite,
@@ -662,9 +771,9 @@ func (c *Chat) Send(ctx context.Context, u *model.User, id string, in ChatSend, 
 			send(ChatEvent{Kind: "title", Text: t})
 		}
 	}
-	am := &model.ChatMessage{ChatID: id, Role: "assistant", Attachments: []model.ChatAttachment{}, CreatedAt: time.Now()}
-	am.Usage = info.usage(c.resolve(ctx, ch), res)
-	if c.Account != nil {
+	am := &model.ChatMessage{ChatID: id, Role: "assistant", PersonaID: personaID, Attachments: []model.ChatAttachment{}, CreatedAt: time.Now()}
+	am.Usage = info.usage(c.resolve(ctx, tch), res)
+	if acctFn != nil {
 		_, id := SplitModelRef(am.Usage.Model)
 		if acct.Models != nil {
 			am.Usage.ServedModel = acct.Models.get(modelFamily(id))
@@ -732,7 +841,7 @@ func (c *Chat) otherKeeps(ch *model.Chat) bool {
 }
 
 // answer runs one turn; emit (guarded like onText) receives the "repo" and "step" events.
-func (c *Chat) answer(ctx context.Context, gone <-chan struct{}, ch *model.Chat, history []model.ChatMessage, turn string, files []model.AgentAttachment, onText func(string), emit func(ChatEvent)) (model.AgentResult, *turnInfo, error) {
+func (c *Chat) answer(ctx context.Context, gone <-chan struct{}, ch *model.Chat, persona *model.Persona, history []model.ChatMessage, turn string, files []model.AgentAttachment, onText func(string), emit func(ChatEvent)) (model.AgentResult, *turnInfo, error) {
 	info := &turnInfo{}
 	for _, f := range files {
 		info.attachBytes += len(f.Data)
@@ -772,6 +881,16 @@ func (c *Chat) answer(ctx context.Context, gone <-chan struct{}, ch *model.Chat,
 			return model.AgentResult{}, info, err
 		}
 	}
+	soul, fingerprint := "", ""
+	if persona != nil {
+		soul, fingerprint = persona.Soul+"\n\n", persona.ID+"\x00"+persona.Model+"\x00"+persona.Soul
+		if c.PersonaRunner != nil {
+			var err error
+			if h, env, args, err = c.PersonaRunner(ctx, ch.UserID, persona.Harness); err != nil {
+				return model.AgentResult{}, info, err
+			}
+		}
+	}
 	req.Env, req.Args = env, args
 	sh, canKeep := h.(SessionHarness)
 	var sel model.MCPSelection
@@ -793,7 +912,7 @@ func (c *Chat) answer(ctx context.Context, gone <-chan struct{}, ch *model.Chat,
 		c.mu.Lock()
 		kept, ok := c.ses[ch.ID]
 		c.mu.Unlock()
-		if ok && (kept.projectID != c.readableProject(ch) || kept.mcp != mcp || kept.h != h) {
+		if ok && (kept.projectID != c.readableProject(ch) || kept.mcp != mcp || kept.persona != fingerprint || kept.h != h) {
 			c.forget(ch.ID)
 			c.mu.Lock()
 			delete(c.allowAll, ch.ID)
@@ -840,7 +959,7 @@ func (c *Chat) answer(ctx context.Context, gone <-chan struct{}, ch *model.Chat,
 			info.attachBytes += len(f.Data)
 		}
 		req.Attachments = append(replays, files...)
-		req.Prompt = preamble + seed + replayNote(replays) + historyText(history) + turn
+		req.Prompt = soul + preamble + seed + replayNote(replays) + historyText(history) + turn
 		req.Keep = keep
 		info.newSession, info.promptBytes, info.factsBytes = true, len(req.Prompt), len(seed)
 		var err error
@@ -859,7 +978,7 @@ func (c *Chat) answer(ctx context.Context, gone <-chan struct{}, ch *model.Chat,
 		if c.ses == nil {
 			c.ses = map[string]chatSession{}
 		}
-		c.ses[ch.ID] = chatSession{id: ses.ID(), projectID: cur.projectID, sha: cur.sha, mcp: mcp, h: h}
+		c.ses[ch.ID] = chatSession{id: ses.ID(), projectID: cur.projectID, sha: cur.sha, mcp: mcp, persona: fingerprint, h: h}
 		c.mu.Unlock()
 	}
 	return res, info, nil

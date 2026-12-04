@@ -129,8 +129,8 @@ func addMessage(ctx context.Context, x interface {
 			return err
 		}
 	}
-	res, err := x.ExecContext(ctx, `INSERT INTO chat_messages (chat_id, role, content, attachments, usage, error, created_at) VALUES (?,?,?,?,?,?,?)`,
-		m.ChatID, m.Role, m.Content, string(atts), string(usage), m.Error, m.CreatedAt.Unix())
+	res, err := x.ExecContext(ctx, `INSERT INTO chat_messages (chat_id, role, content, attachments, usage, error, persona_id, created_at) VALUES (?,?,?,?,?,?,?,?)`,
+		m.ChatID, m.Role, m.Content, string(atts), string(usage), m.Error, m.PersonaID, m.CreatedAt.Unix())
 	if err != nil {
 		return err
 	}

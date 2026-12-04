@@ -44,11 +44,12 @@ func (s *Server) handleCreateChat(c echo.Context) error {
 		Title     string `json:"title"`
 		ProjectID string `json:"project_id"`
 		Model     string `json:"model"`
+		PersonaID string `json:"persona_id"`
 	}
 	if err := c.Bind(&req); err != nil {
 		return errorJSON(c, http.StatusBadRequest, "INVALID_REQUEST", "invalid JSON body")
 	}
-	ch, err := s.Chat.Create(c.Request().Context(), currentUser(c), req.Title, req.ProjectID, req.Model)
+	ch, err := s.Chat.CreateFor(c.Request().Context(), currentUser(c), req.Title, req.ProjectID, req.Model, req.PersonaID)
 	if err != nil {
 		return chatError(c, err)
 	}
@@ -68,6 +69,7 @@ func (s *Server) handleUpdateChat(c echo.Context) error {
 		Title     *string `json:"title"`
 		Model     *string `json:"model"`
 		ProjectID *string `json:"project_id"`
+		PersonaID *string `json:"persona_id"`
 	}
 	if err := c.Bind(&req); err != nil {
 		return errorJSON(c, http.StatusBadRequest, "INVALID_REQUEST", "invalid JSON body")
@@ -75,6 +77,11 @@ func (s *Server) handleUpdateChat(c echo.Context) error {
 	ch, err := s.Chat.Update(c.Request().Context(), currentUser(c), c.Param("id"), req.Title, req.Model, req.ProjectID)
 	if err != nil {
 		return chatError(c, err)
+	}
+	if req.PersonaID != nil {
+		if ch, err = s.Chat.SetPersona(c.Request().Context(), currentUser(c), c.Param("id"), *req.PersonaID); err != nil {
+			return chatError(c, err)
+		}
 	}
 	return c.JSON(http.StatusOK, map[string]any{"chat": ch})
 }
@@ -220,7 +227,7 @@ type chatStepTool struct {
 }
 
 // handleChatSend answers the message as a server-sent event stream:
-// user_message, repo (a project chat), delta, step, permission and permission_resolved..., then done or error.
+// user_message, route (an agent answers), repo (a project chat), delta, step, permission and permission_resolved..., then done or error.
 // Failures before the message is stored are ordinary JSON errors.
 func (s *Server) handleChatSend(c echo.Context) error {
 	var in usecase.ChatSend
@@ -252,6 +259,8 @@ func (s *Server) handleChatSend(c echo.Context) error {
 			payload["title"] = ev.Text
 		case "repo":
 			payload["project_id"], payload["sha"] = ev.ProjectID, ev.SHA
+		case "route":
+			payload["persona_id"], payload["reason"] = ev.PersonaID, ev.Reason
 		case "step":
 			tools := make([]chatStepTool, 0, len(ev.Tools))
 			for _, t := range ev.Tools {

@@ -23,6 +23,7 @@ type Chat struct {
 	ProjectID string    `json:"project_id,omitempty"`
 	Title     string    `json:"title"`
 	Model     string    `json:"model"` // "provider/model"; empty means auto
+	PersonaID string    `json:"persona_id"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -87,5 +88,6 @@ type ChatMessage struct {
 	Attachments []ChatAttachment `json:"attachments"`
 	Usage       *ChatUsage       `json:"usage,omitempty"`
 	Error       string           `json:"error,omitempty"` // set on an assistant reply that failed or was interrupted; Content holds what streamed before
+	PersonaID   string           `json:"persona_id,omitempty"` // the agent that wrote an assistant reply
 	CreatedAt   time.Time        `json:"created_at"`
 }

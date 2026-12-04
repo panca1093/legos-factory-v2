@@ -76,6 +76,7 @@ type ChatStore interface {
 	Rename(ctx context.Context, id, title string) error
 	RenameIf(ctx context.Context, id, from, to string) (bool, error)
 	SetProject(ctx context.Context, id, projectID string) error
+	SetPersona(ctx context.Context, id, personaID string) error
 	Touch(ctx context.Context, id string) error
 	Delete(ctx context.Context, id string) error
 	AddMessage(ctx context.Context, m *model.ChatMessage) error

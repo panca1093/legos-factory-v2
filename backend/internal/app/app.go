@@ -380,8 +380,26 @@ func Build(cfg *model.Config, log *slog.Logger) (*App, error) {
 		},
 		RepoFacts: factory.RepoFacts,
 	}
+	personas := &usecase.Personas{Store: &store.PersonaRepo{DB: db}, Agents: agents}
+	srv.Personas, srv.Chat.Personas = personas, personas
+	if acpMode {
+		srv.Chat.PersonaRunner = func(ctx context.Context, userID, id string) (usecase.Harness, []string, []string, error) {
+			if err := agents.Ready(ctx, id); err != nil {
+				return nil, nil, nil, err
+			}
+			h, err := hs.get(id)
+			if err != nil {
+				return nil, nil, nil, fmt.Errorf("%w: %v", model.ErrPermanent, err)
+			}
+			env, args, err := agents.RunEnv(ctx, id, userID, model.AgentChat)
+			return h, env, args, err
+		}
+		srv.Chat.PersonaAccount = func(ctx context.Context, userID, id string) usecase.RunAccount {
+			return agents.RunAccount(ctx, id, userID, model.AgentChat)
+		}
+	}
 
-	reviews := &usecase.Reviews{
+	reviews :=&usecase.Reviews{
 		Store: &store.ReviewRepo{DB: db}, Projects: projects, Integrations: integrations, WO: woRepo,
 		NewReviewer: newPRReviewer, Bus: bus, Usage: usageTracker, KB: know, Workspace: box, Log: log,
 		Agent: func(ctx context.Context, userID string) (usecase.ReviewAgent, error) {

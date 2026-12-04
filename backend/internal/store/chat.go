@@ -11,18 +11,18 @@ import (
 
 type ChatRepo struct{ DB *sql.DB }
 
-const chatCols = `id, user_id, COALESCE(project_id,''), title, model, created_at, updated_at`
+const chatCols = `id, user_id, COALESCE(project_id,''), title, model, persona_id, created_at, updated_at`
 
 func (r *ChatRepo) Create(ctx context.Context, c *model.Chat) error {
-	_, err := r.DB.ExecContext(ctx, `INSERT INTO chats (id, user_id, project_id, title, model, created_at, updated_at) VALUES (?,?,?,?,?,?,?)`,
-		c.ID, c.UserID, nullStr(c.ProjectID), c.Title, c.Model, c.CreatedAt.Unix(), c.UpdatedAt.Unix())
+	_, err := r.DB.ExecContext(ctx, `INSERT INTO chats (id, user_id, project_id, title, model, persona_id, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)`,
+		c.ID, c.UserID, nullStr(c.ProjectID), c.Title, c.Model, c.PersonaID, c.CreatedAt.Unix(), c.UpdatedAt.Unix())
 	return err
 }
 
 func scanChat(scan rowScanner) (*model.Chat, error) {
 	var c model.Chat
 	var created, updated int64
-	if err := scan(&c.ID, &c.UserID, &c.ProjectID, &c.Title, &c.Model, &created, &updated); err != nil {
+	if err := scan(&c.ID, &c.UserID, &c.ProjectID, &c.Title, &c.Model, &c.PersonaID, &created, &updated); err != nil {
 		return nil, err
 	}
 	c.CreatedAt, c.UpdatedAt = time.Unix(created, 0), time.Unix(updated, 0)
@@ -64,6 +64,11 @@ func (r *ChatRepo) SetProject(ctx context.Context, id, projectID string) error {
 	return err
 }
 
+func (r *ChatRepo) SetPersona(ctx context.Context, id, personaID string) error {
+	_, err := r.DB.ExecContext(ctx, `UPDATE chats SET persona_id = ? WHERE id = ?`, personaID, id)
+	return err
+}
+
 func (r *ChatRepo) Rename(ctx context.Context, id, title string) error {
 	_, err := r.DB.ExecContext(ctx, `UPDATE chats SET title = ? WHERE id = ?`, title, id)
 	return err
@@ -94,7 +99,7 @@ func (r *ChatRepo) AddMessage(ctx context.Context, m *model.ChatMessage) error {
 }
 
 func (r *ChatRepo) Messages(ctx context.Context, chatID string) ([]model.ChatMessage, error) {
-	rows, err := r.DB.QueryContext(ctx, `SELECT id, chat_id, role, content, attachments, usage, error, created_at FROM chat_messages WHERE chat_id = ? ORDER BY id`, chatID)
+	rows, err := r.DB.QueryContext(ctx, `SELECT id, chat_id, role, content, attachments, usage, error, persona_id, created_at FROM chat_messages WHERE chat_id = ? ORDER BY id`, chatID)
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +109,7 @@ func (r *ChatRepo) Messages(ctx context.Context, chatID string) ([]model.ChatMes
 		var m model.ChatMessage
 		var atts, usage string
 		var created int64
-		if err := rows.Scan(&m.ID, &m.ChatID, &m.Role, &m.Content, &atts, &usage, &m.Error, &created); err != nil {
+		if err := rows.Scan(&m.ID, &m.ChatID, &m.Role, &m.Content, &atts, &usage, &m.Error, &m.PersonaID, &created); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(atts), &m.Attachments); err != nil {
