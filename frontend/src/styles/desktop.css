@@ -1,4 +1,5 @@
 .lg-titlebar { display: flex; align-items: center; gap: var(--space-2); padding-right: var(--space-3); border-bottom: 1px solid var(--line); background: var(--canvas); user-select: none; }
+.lg-app .lg-titlebar.native { padding-left: 84px; }
 .lg-titlebar .crumb { flex: 1; min-width: 0; display: flex; justify-content: center; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); white-space: nowrap; }
 .lg-titlebar .crumb b { color: var(--ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
 .lg-tb-btn { width: 32px; height: 32px; border: 0; border-radius: var(--radius-md); background: none; display: grid; place-items: center; color: var(--muted); position: relative; transition: background var(--dur-fast), color var(--dur-fast); }

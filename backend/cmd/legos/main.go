@@ -77,6 +77,7 @@ func run() (err error) {
 	window := native.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name: "main", Title: "Legos", URL: "about:blank", Hidden: true,
 		Width: 1320, Height: 860, MinWidth: 880, MinHeight: 620,
+		Mac: application.MacWindow{TitleBar: application.MacTitleBarHiddenInset},
 	})
 	launchURL := desktop.LaunchURL()
 	failed := make(chan error, 2)

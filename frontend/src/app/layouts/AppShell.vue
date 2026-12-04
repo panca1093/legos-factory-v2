@@ -25,6 +25,16 @@ const factory = useFactory(),
   router = useRouter(),
   ui = useWorkspaceUi();
 const { theme, toggleTheme } = useTheme();
+type Bridge = { postMessage: (m: string) => void };
+const bridge = (
+  window as unknown as { webkit?: { messageHandlers?: { external?: Bridge } } }
+).webkit?.messageHandlers?.external;
+// The desktop window hides its title bar, so empty titlebar space drags the window.
+function dragWindow(e: MouseEvent) {
+  if (!bridge || e.button !== 0) return;
+  if ((e.target as Element).closest("button, a, input, [role=tab]")) return;
+  bridge.postMessage(e.detail === 2 ? "wails:drag:doubleclick" : "wails:drag");
+}
 const error = ref("");
 
 const isThread = computed(() => route.name === "thread");
@@ -81,7 +91,11 @@ onBeforeUnmount(() => document.removeEventListener("keydown", shortcut));
 <template>
   <a class="skip" href="#main">Skip to content</a>
   <div class="lg-app">
-    <header class="lg-titlebar">
+    <header
+      class="lg-titlebar"
+      :class="{ native: !!bridge }"
+      @mousedown="dragWindow"
+    >
       <IconButton
         class="lg-tb-btn"
         :label="ui.sideOpen.value ? 'Hide sidebar' : 'Show sidebar'"
