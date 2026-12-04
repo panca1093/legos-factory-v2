@@ -4,13 +4,14 @@ import {
   Check,
   ChevronRight,
   GitPullRequest,
+  Lightbulb,
   RotateCw,
   X,
 } from "lucide-vue-next";
 import type { ChatMessage } from "../../stores/chats";
 import type { ChatPermissionDecision } from "../../types/api";
 import type { Persona } from "../../types/workspace";
-import { renderMarkdownCached, stepLine } from "../chats/chatUtils";
+import { renderMarkdownCached } from "../chats/chatUtils";
 import HeldApproval from "./HeldApproval.vue";
 import {
   initial,
@@ -58,7 +59,7 @@ const waiting = computed(
       </div>
       <details v-if="message.thinking" class="lg-think" data-test="thinking">
         <summary>
-          <ChevronRight class="icon" aria-hidden="true" />{{
+          <Lightbulb class="icon lg-think-ico" aria-hidden="true" />{{
             message.pending ? "Thinking" : "Thought"
           }}
         </summary>
@@ -71,10 +72,10 @@ const waiting = computed(
         data-test="worklog"
       >
         <summary>
-          <ChevronRight class="icon" aria-hidden="true" /><span
-            data-test="worklog-summary"
-            >{{ summary || `Used ${steps.length} tools` }}</span
-          >
+          <span data-test="worklog-summary">{{
+            summary || `Used ${steps.length} tools`
+          }}</span
+          ><ChevronRight class="icon lg-chev" aria-hidden="true" />
         </summary>
         <div class="steps">
           <div
@@ -97,7 +98,8 @@ const waiting = computed(
             <span v-if="s.class" class="cls">{{
               s.class.replace("_", " ")
             }}</span>
-            <span class="lg-step-line">{{ stepLine(s) }}</span>
+            <b class="lg-step-name">{{ s.name }}</b>
+            <span v-if="s.target" class="lg-step-arg">{{ s.target }}</span>
           </div>
         </div>
       </details>

@@ -706,6 +706,9 @@ func parseAntigravityUsage(data []byte) (*AccountUsage, bool) {
 				continue
 			}
 			reset, _ := time.Parse(time.RFC3339, b.ResetTime)
+			if reset.Unix() <= 0 {
+				reset = time.Time{}
+			}
 			window := &UsageWindow{UsedPct: (1 - *b.Remaining) * 100, ResetsAt: reset}
 			switch b.Window {
 			case "5h":

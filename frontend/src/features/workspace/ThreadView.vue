@@ -252,7 +252,10 @@ onMounted(() => {
             aria-hidden="true"
             >{{ initial(routedPersona?.name ?? "") }}</span
           >
-          <small>{{ chip }}</small>
+          <b>{{ routedPersona?.name }}</b>
+          <small>{{
+            chip.includes(" · ") ? chip.split(" · ").slice(1).join(" · ") : ""
+          }}</small>
         </span>
       </div>
       <div ref="scroller" class="lg-scroll" @scroll="scrolled">

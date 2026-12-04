@@ -589,3 +589,13 @@ func TestRunEnvResolvesRoleAccount(t *testing.T) {
 		t.Fatalf("builder must fall back to the active account: %v", env)
 	}
 }
+
+func TestParseAntigravityUsageIgnoresEpochZeroReset(t *testing.T) {
+	u, ok := parseAntigravityUsage([]byte(`{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Claude and GPT models","buckets":[{"window":"weekly","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"},{"window":"5h","remaining_fraction":0.85,"reset_time":"2026-12-04T12:20:06Z"}]}]}}}`))
+	if !ok || len(u.Groups) != 1 || u.Groups[0].Week == nil || !u.Groups[0].Week.ResetsAt.IsZero() {
+		t.Fatalf("epoch-0 reset must be zero: %+v", u)
+	}
+	if u.Groups[0].Session == nil || u.Groups[0].Session.ResetsAt.IsZero() {
+		t.Fatalf("real reset must be kept: %+v", u.Groups[0].Session)
+	}
+}

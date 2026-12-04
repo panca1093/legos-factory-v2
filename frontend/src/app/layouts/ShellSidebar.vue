@@ -75,11 +75,16 @@ function status(p: { id: string; status: string }) {
   if (mine.some((c) => chats.busy[c.id])) return "working";
   return p.status === "ready" ? "idle" : p.status;
 }
-const statusText: Record<string, string> = {
-  working: "Working",
-  waiting: "Waiting for you",
-  idle: "Ready",
-};
+function statusLabel(p: { id: string; status: string }) {
+  const mine = chats.chats.filter((c) => c.persona_id === p.id);
+  if (mine.some((c) => pending(c))) return "Waiting for you";
+  const active = mine.find((c) => chats.busy[c.id]);
+  if (active) {
+    const sp = factory.projects.find((pr) => pr.id === active.project_id);
+    return sp ? `Working in ${sp.name}` : "Working";
+  }
+  return p.status === "ready" ? "Ready" : p.status;
+}
 </script>
 <template>
   <aside class="lg-side" aria-label="Workspace">
@@ -126,7 +131,7 @@ const statusText: Record<string, string> = {
         >
         <span class="tx"
           ><span class="nm">{{ p.name }}</span
-          ><span class="st">{{ statusText[status(p)] ?? "Ready" }}</span></span
+          ><span class="st">{{ statusLabel(p) }}</span></span
         >
         <i class="lg-sdot" :class="status(p)" aria-hidden="true"></i>
       </RouterLink>
@@ -209,7 +214,7 @@ const statusText: Record<string, string> = {
         </div>
       </template>
       <p v-if="!spaces.length" class="lg-hint" style="padding: 4px 8px">
-        Add a folder as a space to start.
+        No spaces yet. Pick a folder under the composer.
       </p>
     </div>
 
