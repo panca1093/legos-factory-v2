@@ -47,6 +47,7 @@ type Server struct {
 	Usage        *usecase.UsageTracker
 	Agents       *usecase.Agents
 	Personas     *usecase.Personas
+	Skills       *usecase.Skills
 	WS           *usecase.WorkspaceSettings
 	Models       func(ctx echo.Context) ([]model.ModelInfo, error)
 	log          *slog.Logger
@@ -307,6 +308,14 @@ func (s *Server) routes() {
 	api.GET("/chats/:id/related-knowledge", s.handleChatRelatedKnowledge)
 	api.GET("/chat/models", s.handleChatModels)
 
+	api.GET("/skills", s.handleListSkills)
+	api.POST("/skills/:id/install", s.requireRole(model.RoleEngineer, s.handleInstallSkill))
+	api.POST("/skills/:id/uninstall", s.requireRole(model.RoleEngineer, s.handleUninstallSkill))
+	api.GET("/skill-sources", s.handleListSkillSources)
+	api.POST("/skill-sources", s.requireRole(model.RoleEngineer, s.handleAddSkillSource))
+	api.POST("/skill-sources/:id/sync", s.requireRole(model.RoleEngineer, s.handleSyncSkillSource))
+	api.DELETE("/skill-sources/:id", s.requireRole(model.RoleEngineer, s.handleDeleteSkillSource))
+	api.POST("/skill-sources/:id/plugins/:plugin/install", s.requireRole(model.RoleEngineer, s.handleInstallSkillPlugin))
 	api.GET("/personas", s.handleListPersonas)
 	api.POST("/personas", s.requireRole(model.RoleEngineer, s.handleCreatePersona))
 	api.GET("/personas/templates", s.handlePersonaTemplates)
