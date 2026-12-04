@@ -9,11 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
+	"legos-factory/backend/internal/gate"
 	"legos-factory/backend/internal/model"
 )
 
@@ -25,7 +27,6 @@ const (
 	maxChatDoc       = 60 << 10
 	historyMessages  = 20
 	historyRunes     = 24000
-	chatTurnTimeout  = 10 * time.Minute
 	modelListTTL     = 5 * time.Minute
 	maxChatTurns     = 4
 	chatTurnEstimate = 50_000  // micros reserved per turn, as for a factory agent run
@@ -37,6 +38,8 @@ var ErrDraftFailed = errors.New("could not draft a work order from this chat")
 
 // permissionWait is how long a writing MCP tool call waits for the user before it is rejected.
 var permissionWait = 5 * time.Minute
+
+var chatTurnTimeout = 10 * time.Minute
 
 const maxPermissionInput = 4 << 10
 
@@ -94,6 +97,18 @@ type Chat struct {
 	Served func(ctx context.Context, userID, modelRef string) (served, host string)
 	// Account names the account serving a user's chat role, for usage records. nil records no account.
 	Account func(ctx context.Context, userID string) RunAccount
+	// Mail and Gate, when set, run every turn through the mailbox and hold changes that need the user; nil keeps the plain chat.
+	Mail MailStore
+	Gate ApprovalStore
+	// Personas, when set, lets a chat be answered by one of the user's agents.
+	Personas interface {
+		List(ctx context.Context, u *model.User) ([]model.Persona, error)
+		Get(ctx context.Context, u *model.User, id string) (*model.Persona, error)
+	}
+	// PersonaRunner picks the harness and account environment for an agent's harness id; nil keeps the chat role's harness.
+	PersonaRunner func(ctx context.Context, userID, harness string) (h Harness, env, args []string, err error)
+	// PersonaAccount names the account serving a harness, for usage records.
+	PersonaAccount func(ctx context.Context, userID, harness string) RunAccount
 	// Dir is the empty directory chat agents run in.
 	Dir string
 	// Repo returns the project's checkout and its HEAD, refreshed first when asked; nil means chats never read code.
@@ -116,7 +131,7 @@ type Chat struct {
 	perms    map[string]chatPerm            // pending permission requests by id
 	allowAll map[string]map[string]struct{} // chat id → mcp__server__tool the user allowed for the rest of the chat
 
-	lmu    sync.Mutex // the model-list cache, never held while fetching
+	lmu    sync.Mutex              // the model-list cache, never held while fetching
 	listed map[string]listedModels // by chat owner: each user's account offers its own models
 }
 
@@ -129,6 +144,7 @@ type chatPerm struct {
 // chatSession is a kept harness session; sha is set when it reads the project checkout at that commit; mcp fingerprints the MCP selection it started with.
 type chatSession struct {
 	id, projectID, sha, mcp string
+	persona                 string  // the agent's soul and model the session started with
 	h                       Harness // the harness holding the session
 }
 
@@ -151,33 +167,51 @@ type ChatKBRef struct {
 }
 
 type ChatSend struct {
-	Content string     `json:"content"`
-	FileIDs []string   `json:"file_ids"`
-	KB      *ChatKBRef `json:"kb"`
+	Content   string     `json:"content"`
+	FileIDs   []string   `json:"file_ids"`
+	KB        *ChatKBRef `json:"kb"`
+	PersonaID string     `json:"persona_id"` // the composer's pick for this message
+	IdemKey   string     `json:"idem_key"`
 }
 
 // ChatEvent is one step of a streamed turn: "user_message", "repo" when the turn reads
 // the project's code, "delta" and "step" as the reply streams, "permission" and "permission_resolved"
 // around a writing tool call that needs the user's approval, then exactly one of "done" or "error".
 type ChatEvent struct {
-	Kind      string
-	Text      string
-	Message   *model.ChatMessage
-	Error     string
-	ProjectID string            // repo
-	SHA       string            // repo
-	Tools     []model.AgentTool // step
-	ReqID     string            // permission, permission_resolved
-	Server    string            // permission
-	Tool      string            // permission
-	Input     string            // permission: the call's input as JSON, cut to maxPermissionInput bytes
-	Outcome   string            // permission_resolved: allowed, denied or expired
+	Kind         string
+	Text         string
+	Message      *model.ChatMessage
+	Error        string
+	ProjectID    string            // repo
+	SHA          string            // repo
+	Tools        []model.AgentTool // step
+	ReqID        string            // permission, permission_resolved
+	Server       string            // permission
+	Tool         string            // permission
+	Input        string            // permission: the call's input as JSON, cut to maxPermissionInput bytes
+	Outcome      string            // permission_resolved: allowed, denied or expired
+	PersonaID    string            // route
+	Reason       string            // route: picked, thread, greeting order or only agent; permission: why the gate held the call
+	Classes      []string          // step: the gate's class of each tool, parallel to Tools
+	ApprovalID   string            // permission: set when the call is held as an approval
+	Action       string            // permission: the exact action, for the approval card
+	TaintSources []string          // permission: outside content the turn has read
 }
 
 func (c *Chat) Create(ctx context.Context, u *model.User, title, projectID, modelRef string) (*model.Chat, error) {
+	return c.CreateFor(ctx, u, title, projectID, modelRef, "")
+}
+
+// CreateFor is Create for a chat that starts with an agent (personaID) answering it.
+func (c *Chat) CreateFor(ctx context.Context, u *model.User, title, projectID, modelRef, personaID string) (*model.Chat, error) {
 	ctx = WithChatUser(ctx, u.ID)
 	if projectID != "" {
 		if err := c.Projects.Authorize(ctx, u, projectID); err != nil {
+			return nil, err
+		}
+	}
+	if personaID != "" {
+		if _, err := c.persona(ctx, u, personaID); err != nil {
 			return nil, err
 		}
 	}
@@ -193,7 +227,7 @@ func (c *Chat) Create(ctx context.Context, u *model.User, title, projectID, mode
 		return nil, err
 	}
 	now := time.Now()
-	ch := &model.Chat{ID: "chat_" + hex.EncodeToString(idb), UserID: u.ID, ProjectID: projectID, Title: truncateRunes(title, 200), Model: modelRef, CreatedAt: now, UpdatedAt: now}
+	ch := &model.Chat{ID: "chat_" + hex.EncodeToString(idb), UserID: u.ID, ProjectID: projectID, Title: truncateRunes(title, 200), Model: modelRef, PersonaID: personaID, CreatedAt: now, UpdatedAt: now}
 	if err := c.Store.Create(ctx, ch); err != nil {
 		return nil, err
 	}
@@ -265,6 +299,62 @@ func (c *Chat) Update(ctx context.Context, u *model.User, id string, title, mode
 	return c.Store.Get(ctx, id)
 }
 
+// SetPersona makes personaID ("" clears it) the agent that answers the chat.
+func (c *Chat) SetPersona(ctx context.Context, u *model.User, id, personaID string) (*model.Chat, error) {
+	if _, err := c.own(ctx, u, id); err != nil {
+		return nil, err
+	}
+	if personaID != "" {
+		if _, err := c.persona(ctx, u, personaID); err != nil {
+			return nil, err
+		}
+	}
+	if !c.lock(id) {
+		return nil, ErrChatBusy
+	}
+	defer c.unlock(id)
+	if err := c.Store.SetPersona(ctx, id, personaID); err != nil {
+		return nil, err
+	}
+	c.forget(id) // the session started with the old agent's soul
+	return c.Store.Get(ctx, id)
+}
+
+func (c *Chat) persona(ctx context.Context, u *model.User, id string) (*model.Persona, error) {
+	if c.Personas == nil {
+		return nil, fmt.Errorf("%w: agents are not available", ErrInvalid)
+	}
+	return c.Personas.Get(ctx, u, id)
+}
+
+// route picks the agent that answers: the explicit pick, the chat's own agent, else the lowest greeting rank. nil means no agent, the legacy chat.
+func (c *Chat) route(ctx context.Context, u *model.User, ch *model.Chat, explicit string) (*model.Persona, string, error) {
+	if c.Personas == nil {
+		return nil, "", nil
+	}
+	if explicit != "" {
+		p, err := c.Personas.Get(ctx, u, explicit)
+		return p, "picked", err
+	}
+	if ch.PersonaID != "" {
+		p, err := c.Personas.Get(ctx, u, ch.PersonaID)
+		if err == nil {
+			return p, "thread", nil
+		}
+		if !errors.Is(err, model.ErrPersonaNotFound) {
+			return nil, "", err
+		}
+	}
+	ps, err := c.Personas.List(ctx, u)
+	if err != nil || len(ps) == 0 {
+		return nil, "", err
+	}
+	if len(ps) == 1 {
+		return &ps[0], "only agent", nil
+	}
+	return &ps[0], "greeting order", nil
+}
+
 func (c *Chat) Delete(ctx context.Context, u *model.User, id string) error {
 	if _, err := c.own(ctx, u, id); err != nil {
 		return err
@@ -305,12 +395,12 @@ func (c *Chat) AnswerPermission(ctx context.Context, u *model.User, chatID, reqI
 }
 
 // askUser parks a writing tool call until the user answers, the turn ends, or permissionWait passes; only an explicit allow lets it run.
-func (c *Chat) askUser(ctx, turn context.Context, gone <-chan struct{}, chatID string, req model.PermissionRequest, announced func(), emit func(ChatEvent)) bool {
+func (c *Chat) askUser(ctx, turn context.Context, gone <-chan struct{}, chatID string, req model.PermissionRequest, announced func(), emit func(ChatEvent), held *heldCall) bool {
 	name := mcpToolName(req.Server, req.Tool)
 	c.mu.Lock()
 	_, always := c.allowAll[chatID][name]
 	c.mu.Unlock()
-	if always {
+	if always && held == nil {
 		return true
 	}
 	idb := make([]byte, 8)
@@ -326,8 +416,27 @@ func (c *Chat) askUser(ctx, turn context.Context, gone <-chan struct{}, chatID s
 	c.perms[id] = p
 	c.mu.Unlock()
 	input, _ := json.Marshal(req.Input)
+	ev := ChatEvent{Kind: "permission", ReqID: id, Server: req.Server, Tool: req.Tool, Input: truncateBytes(string(input), maxPermissionInput)}
+	if held != nil {
+		sources := held.g.snapshot().Sources
+		ap := &gate.Approval{ID: id, DeliveryID: held.g.delivery.ID, ThreadID: chatID, PersonaID: held.g.persona.ID,
+			Action: gate.Action(req.Server, req.Tool, req.Input), Server: req.Server, Tool: req.Tool, Input: ev.Input,
+			Class: held.class, Reason: held.reason, TaintSources: sources}
+		bg := context.WithoutCancel(turn)
+		if err := c.Gate.Create(bg, ap); err != nil {
+			c.mu.Lock()
+			delete(c.perms, id)
+			c.mu.Unlock()
+			return false
+		}
+		_ = c.Mail.Hold(bg, held.g.delivery.ID)
+		ev.ApprovalID, ev.Action, ev.Reason, ev.TaintSources = id, ap.Action, held.reason, sources
+		if ev.TaintSources == nil {
+			ev.TaintSources = []string{}
+		}
+	}
 	announced()
-	emit(ChatEvent{Kind: "permission", ReqID: id, Server: req.Server, Tool: req.Tool, Input: truncateBytes(string(input), maxPermissionInput)})
+	emit(ev)
 
 	timer := time.NewTimer(permissionWait)
 	defer timer.Stop()
@@ -349,7 +458,7 @@ func (c *Chat) askUser(ctx, turn context.Context, gone <-chan struct{}, chatID s
 		}
 	}
 	allowed := decision == "allow" || decision == "allow_all"
-	if decision == "allow_all" && req.Server != model.RepoToolServer { // shell and edits are approved one call at a time
+	if decision == "allow_all" && req.Server != model.RepoToolServer && held == nil { // shell and edits are approved one call at a time
 		c.mu.Lock()
 		if c.allowAll == nil {
 			c.allowAll = map[string]map[string]struct{}{}
@@ -366,6 +475,18 @@ func (c *Chat) askUser(ctx, turn context.Context, gone <-chan struct{}, chatID s
 		outcome = "allowed"
 	case decision == "deny":
 		outcome = "denied"
+	}
+	if held != nil {
+		bg := context.WithoutCancel(turn)
+		if outcome == "expired" {
+			_ = c.Gate.Expire(bg, id)
+		} else {
+			_ = c.Gate.Decide(bg, id, allowed)
+		}
+		_ = c.Mail.Resume(bg, held.g.delivery.ID)
+		if allowed && gate.IsChange(held.class) {
+			_ = c.Mail.MarkActed(bg, held.g.delivery.ID)
+		}
 	}
 	emit(ChatEvent{Kind: "permission_resolved", ReqID: id, Outcome: outcome})
 	return allowed
@@ -522,6 +643,14 @@ func (c *Chat) Send(ctx context.Context, u *model.User, id string, in ChatSend, 
 	if c.Harness == nil {
 		return ErrChatUnavailable
 	}
+	if c.Mail != nil && in.IdemKey != "" {
+		if dup, err := c.Mail.ByIdem(ctx, id, in.IdemKey); err != nil {
+			return err
+		} else if dup != nil {
+			emit(ChatEvent{Kind: "duplicate", Outcome: string(dup.State)})
+			return nil
+		}
+	}
 	prompt, atts, err := c.compose(ctx, u, in)
 	if err != nil {
 		return err
@@ -538,8 +667,20 @@ func (c *Chat) Send(ctx context.Context, u *model.User, id string, in ChatSend, 
 		ch.ProjectID = ""
 		c.forget(id)
 	}
-	if allowed := c.allowedModels(ctx); ch.Model != "" && len(allowed) > 0 && !allowed[ch.Model] {
-		return fmt.Errorf("%w: model %q is no longer allowed; pick another one for this chat", ErrInvalid, ch.Model)
+	persona, reason, err := c.route(ctx, u, ch, in.PersonaID)
+	if err != nil {
+		return err
+	}
+	tch := ch // the chat as this turn runs it: an agent's model replaces the chat's
+	if persona != nil {
+		if persona.Model != "" {
+			cp := *ch
+			cp.Model = persona.Model
+			tch = &cp
+		}
+	}
+	if allowed := c.allowedModels(ctx); tch.Model != "" && len(allowed) > 0 && !allowed[tch.Model] {
+		return fmt.Errorf("%w: model %q is no longer allowed; pick another one for this chat", ErrInvalid, tch.Model)
 	}
 	recs, files, err := c.sendFiles(ctx, u, id, in.FileIDs)
 	if err != nil {
@@ -567,6 +708,33 @@ func (c *Chat) Send(ctx context.Context, u *model.User, id string, in ChatSend, 
 	gone := ctx.Done() // the caller left; a pending ask ends, the turn itself keeps running
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), chatTurnTimeout)
 	defer cancel()
+	var g *turnGate
+	delivErr := errors.New("turn did not finish")
+	if c.Mail != nil {
+		d, dup, err := c.beginDelivery(ctx, u, id, in, persona)
+		if err != nil {
+			return err
+		}
+		if dup != nil {
+			emit(ChatEvent{Kind: "duplicate", Outcome: string(dup.State)})
+			return nil
+		}
+		g = &turnGate{delivery: d, persona: persona}
+		defer func() {
+			bg := context.WithoutCancel(ctx) // the turn's deadline must not strand the lane
+			if delivErr == nil {
+				_ = c.Mail.Complete(bg, d.ID)
+			} else {
+				_ = c.Mail.Fail(bg, d.ID, delivErr.Error())
+			}
+		}()
+	}
+	if persona != nil && persona.ID != ch.PersonaID {
+		if err := c.Store.SetPersona(ctx, id, persona.ID); err != nil {
+			return err
+		}
+		c.forget(id) // a kept session started with another soul
+	}
 	history, err := c.Store.Messages(ctx, id)
 	if err != nil {
 		return err
@@ -617,9 +785,22 @@ func (c *Chat) Send(ctx context.Context, u *model.User, id string, in ChatSend, 
 		return streamed.String()
 	}
 	send(ChatEvent{Kind: "user_message", Message: um})
-
-	acct := c.account(ctx, ch.UserID)
-	res, info, err := c.answer(ctx, gone, ch, history, prompt, files, func(t string) {
+	personaID := ""
+	acctFn := c.Account
+	if persona != nil {
+		personaID = persona.ID
+		send(ChatEvent{Kind: "route", PersonaID: persona.ID, Reason: reason})
+		if c.PersonaAccount != nil {
+			acctFn = func(ctx context.Context, userID string) RunAccount {
+				return c.PersonaAccount(ctx, userID, persona.Harness)
+			}
+		}
+	}
+	var acct RunAccount
+	if acctFn != nil {
+		acct = acctFn(ctx, ch.UserID)
+	}
+	res, info, err := c.answer(ctx, gone, tch, persona, history, prompt, files, func(t string) {
 		mu.Lock()
 		defer mu.Unlock()
 		if finished {
@@ -627,10 +808,11 @@ func (c *Chat) Send(ctx context.Context, u *model.User, id string, in ChatSend, 
 		}
 		streamed.WriteString(t)
 		emit(ChatEvent{Kind: "delta", Text: t})
-	}, send)
+	}, send, g)
+	delivErr = err
 	_ = c.Store.Touch(ctx, id)
 	if c.Usage != nil && (res.TokensIn != 0 || res.TokensOut != 0 || res.CostMicros != 0) {
-		provider, modelID := SplitModelRef(c.resolve(ctx, ch))
+		provider, modelID := SplitModelRef(c.resolve(ctx, tch))
 		rec := model.UsageRecord{
 			UserID: u.ID, Role: string(model.AgentChat), Provider: provider, Model: modelID,
 			TokensIn: res.TokensIn, TokensOut: res.TokensOut, CacheRead: res.CacheRead, CacheWrite: res.CacheWrite,
@@ -662,9 +844,9 @@ func (c *Chat) Send(ctx context.Context, u *model.User, id string, in ChatSend, 
 			send(ChatEvent{Kind: "title", Text: t})
 		}
 	}
-	am := &model.ChatMessage{ChatID: id, Role: "assistant", Attachments: []model.ChatAttachment{}, CreatedAt: time.Now()}
-	am.Usage = info.usage(c.resolve(ctx, ch), res)
-	if c.Account != nil {
+	am := &model.ChatMessage{ChatID: id, Role: "assistant", PersonaID: personaID, Attachments: []model.ChatAttachment{}, CreatedAt: time.Now()}
+	am.Usage = info.usage(c.resolve(ctx, tch), res)
+	if acctFn != nil {
 		_, id := SplitModelRef(am.Usage.Model)
 		if acct.Models != nil {
 			am.Usage.ServedModel = acct.Models.get(modelFamily(id))
@@ -688,6 +870,7 @@ func (c *Chat) Send(ctx context.Context, u *model.User, id string, in ChatSend, 
 	am.Content = res.Text
 	if err := c.Store.AddMessage(ctx, am); err != nil {
 		am.Error = "reply could not be saved: " + err.Error()
+		delivErr = err
 		finish(ChatEvent{Kind: "error", Message: am, Error: am.Error})
 		return nil
 	}
@@ -732,7 +915,7 @@ func (c *Chat) otherKeeps(ch *model.Chat) bool {
 }
 
 // answer runs one turn; emit (guarded like onText) receives the "repo" and "step" events.
-func (c *Chat) answer(ctx context.Context, gone <-chan struct{}, ch *model.Chat, history []model.ChatMessage, turn string, files []model.AgentAttachment, onText func(string), emit func(ChatEvent)) (model.AgentResult, *turnInfo, error) {
+func (c *Chat) answer(ctx context.Context, gone <-chan struct{}, ch *model.Chat, persona *model.Persona, history []model.ChatMessage, turn string, files []model.AgentAttachment, onText func(string), emit func(ChatEvent), g *turnGate) (model.AgentResult, *turnInfo, error) {
 	info := &turnInfo{}
 	for _, f := range files {
 		info.attachBytes += len(f.Data)
@@ -757,19 +940,43 @@ func (c *Chat) answer(ctx context.Context, gone <-chan struct{}, ch *model.Chat,
 	req.OnStep = func(s model.AgentStep) {
 		announced()
 		info.countCalls(s.Tools)
-		emit(ChatEvent{Kind: "step", Tools: s.Tools})
+		ev := ChatEvent{Kind: "step", Tools: s.Tools}
+		if g != nil {
+			ev.Classes = c.observeStep(ctx, g, s.Tools)
+		}
+		emit(ev)
 	}
 	req.OnPermission = func(hctx context.Context, p model.PermissionRequest) bool {
 		if p.Server == model.RepoToolServer && repoShellReadOnly(p) {
 			return true
 		}
-		return c.askUser(hctx, ctx, gone, ch.ID, p, announced, emit)
+		switch {
+		case g == nil:
+			return c.askUser(hctx, ctx, gone, ch.ID, p, announced, emit, nil)
+		case g.persona == nil:
+			ok := c.askUser(hctx, ctx, gone, ch.ID, p, announced, emit, nil)
+			if ok && gate.IsChange(gate.Classify(p.Server, p.Tool, p.Input)) {
+				_ = c.Mail.MarkActed(context.WithoutCancel(ctx), g.delivery.ID)
+			}
+			return ok
+		}
+		return c.gatedPermission(hctx, ctx, gone, ch.ID, g, p, announced, emit)
 	}
 	h, env, args := c.Harness, []string(nil), []string(nil)
 	if c.Runner != nil {
 		var err error
 		if h, env, args, err = c.Runner(ctx, ch.UserID); err != nil {
 			return model.AgentResult{}, info, err
+		}
+	}
+	soul, fingerprint := "", ""
+	if persona != nil {
+		soul, fingerprint = persona.Soul+"\n\n", persona.ID+"\x00"+persona.Harness+"\x00"+persona.Model+"\x00"+persona.Soul
+		if c.PersonaRunner != nil {
+			var err error
+			if h, env, args, err = c.PersonaRunner(ctx, ch.UserID, persona.Harness); err != nil {
+				return model.AgentResult{}, info, err
+			}
 		}
 	}
 	req.Env, req.Args = env, args
@@ -783,6 +990,9 @@ func (c *Chat) answer(ctx context.Context, gone <-chan struct{}, ch *model.Chat,
 			}
 		}
 	}
+	if g != nil && g.persona != nil {
+		sel = gateSelection(g, sel, g.persona.MCPAllow)
+	}
 	mcp := mcpFingerprint(model.AgentRequest{MCP: sel.Servers, MCPAllow: sel.Allow, MCPDeny: sel.Deny, MCPAsk: sel.Ask})
 	if len(sel.Servers) > 0 {
 		info.mcpBytes = sel.Bytes
@@ -793,7 +1003,7 @@ func (c *Chat) answer(ctx context.Context, gone <-chan struct{}, ch *model.Chat,
 		c.mu.Lock()
 		kept, ok := c.ses[ch.ID]
 		c.mu.Unlock()
-		if ok && (kept.projectID != c.readableProject(ch) || kept.mcp != mcp || kept.h != h) {
+		if ok && (kept.projectID != c.readableProject(ch) || kept.mcp != mcp || kept.persona != fingerprint || kept.h != h) {
 			c.forget(ch.ID)
 			c.mu.Lock()
 			delete(c.allowAll, ch.ID)
@@ -840,7 +1050,7 @@ func (c *Chat) answer(ctx context.Context, gone <-chan struct{}, ch *model.Chat,
 			info.attachBytes += len(f.Data)
 		}
 		req.Attachments = append(replays, files...)
-		req.Prompt = preamble + seed + replayNote(replays) + historyText(history) + turn
+		req.Prompt = soul + preamble + seed + replayNote(replays) + historyText(history) + turn
 		req.Keep = keep
 		info.newSession, info.promptBytes, info.factsBytes = true, len(req.Prompt), len(seed)
 		var err error
@@ -859,7 +1069,7 @@ func (c *Chat) answer(ctx context.Context, gone <-chan struct{}, ch *model.Chat,
 		if c.ses == nil {
 			c.ses = map[string]chatSession{}
 		}
-		c.ses[ch.ID] = chatSession{id: ses.ID(), projectID: cur.projectID, sha: cur.sha, mcp: mcp, h: h}
+		c.ses[ch.ID] = chatSession{id: ses.ID(), projectID: cur.projectID, sha: cur.sha, mcp: mcp, persona: fingerprint, h: h}
 		c.mu.Unlock()
 	}
 	return res, info, nil
@@ -1019,6 +1229,26 @@ func truncateBytes(s string, n int) string {
 		n--
 	}
 	return s[:n]
+}
+
+// gateSelection sends every allowed MCP call through the gate (the harness only asks for tools on the ask list), keeps the
+// user's own ask choices in g, and narrows the allow list to the persona's mcp_allow (server names or tool names) when it has one.
+func gateSelection(g *turnGate, sel model.MCPSelection, personaAllow []string) model.MCPSelection {
+	g.userAsk = map[string]bool{}
+	for _, n := range sel.Ask {
+		g.userAsk[n] = true
+	}
+	if len(personaAllow) > 0 {
+		var allow []string
+		for _, n := range sel.Allow {
+			if slices.ContainsFunc(personaAllow, func(a string) bool { return a == n || strings.HasPrefix(n, "mcp__"+a+"__") }) {
+				allow = append(allow, n)
+			}
+		}
+		sel.Allow = allow
+	}
+	sel.Ask = slices.Clone(sel.Allow)
+	return sel
 }
 
 // readOnlySelection removes the tools that need a human's approval, which are the ones that change something.

@@ -18,9 +18,11 @@ import (
 	"log/slog"
 
 	"legos-factory/backend/internal/agent"
+	"legos-factory/backend/internal/gate"
 	httpapi "legos-factory/backend/internal/http"
 	"legos-factory/backend/internal/integration"
 	"legos-factory/backend/internal/kb"
+	"legos-factory/backend/internal/mailbox"
 	"legos-factory/backend/internal/model"
 	"legos-factory/backend/internal/sandbox"
 	"legos-factory/backend/internal/scheduler"
@@ -361,11 +363,11 @@ func Build(cfg *model.Config, log *slog.Logger) (*App, error) {
 		Served: func(ctx context.Context, userID, modelRef string) (string, string) {
 			return agents.Served(ctx, chatAgent(), userID, model.AgentChat, modelRef)
 		},
-		Account: chatAccount,
+		Account:     chatAccount,
 		Default:     func(ctx context.Context) string { return chatModel(ctx, model.AgentArchitect) },
 		RepoDefault: func(ctx context.Context) string { return chatModel(ctx, model.AgentBuilder) },
 		Runner:      chatRunner,
-		Dir: filepath.Join(cfg.DataDir, "chat"),
+		Dir:         filepath.Join(cfg.DataDir, "chat"),
 		Repo: func(ctx context.Context, projectID string, refresh bool) (dir, sha string, err error) {
 			defer func() {
 				if err != nil {
@@ -379,6 +381,26 @@ func Build(cfg *model.Config, log *slog.Logger) (*App, error) {
 			return usecase.ProjectFolder(ctx, p.RepoURL)
 		},
 		RepoFacts: factory.RepoFacts,
+	}
+	mail, approvals := &mailbox.Store{DB: db}, &gate.Approvals{DB: db}
+	srv.Chat.Mail, srv.Chat.Gate = mail, approvals
+	personas := &usecase.Personas{Store: &store.PersonaRepo{DB: db}, Agents: agents, Lanes: mail, Approvals: approvals}
+	srv.Personas, srv.Chat.Personas = personas, personas
+	if acpMode {
+		srv.Chat.PersonaRunner = func(ctx context.Context, userID, id string) (usecase.Harness, []string, []string, error) {
+			if err := agents.Ready(ctx, id); err != nil {
+				return nil, nil, nil, err
+			}
+			h, err := hs.get(id)
+			if err != nil {
+				return nil, nil, nil, fmt.Errorf("%w: %v", model.ErrPermanent, err)
+			}
+			env, args, err := agents.RunEnv(ctx, id, userID, model.AgentChat)
+			return h, env, args, err
+		}
+		srv.Chat.PersonaAccount = func(ctx context.Context, userID, id string) usecase.RunAccount {
+			return agents.RunAccount(ctx, id, userID, model.AgentChat)
+		}
 	}
 
 	reviews := &usecase.Reviews{
@@ -423,7 +445,7 @@ func Build(cfg *model.Config, log *slog.Logger) (*App, error) {
 	srv.Rail.Reviews = reviews
 
 	srv.Checks = &usecase.CheckSuggester{
-		Account: chatAccount,
+		Account:  chatAccount,
 		Projects: projects, Proj: projRepo, Store: &store.CheckProposalRepo{DB: db}, Usage: usageTracker, KB: know, Log: log,
 		DryRun: factory.DryRunChecks, StopStack: factory.StopStack,
 		Checkout: func(ctx context.Context, projectID string) (dir, sha string, cleanup func(), err error) {
@@ -513,6 +535,18 @@ func (a *App) Start(ctx context.Context) error {
 	if a.Server.Reviews != nil {
 		if err := a.Server.Reviews.Recover(ctx); err != nil {
 			return err
+		}
+	}
+	if a.Server.Chat != nil && a.Server.Chat.Mail != nil {
+		n, err := a.Server.Chat.Mail.Reconcile(ctx)
+		if err != nil {
+			return err
+		}
+		a.log.Info("chat deliveries interrupted by a restart", "count", n)
+		if a.Server.Chat.Gate != nil {
+			if _, err := a.Server.Chat.Gate.ExpireAllPending(ctx); err != nil {
+				return err
+			}
 		}
 	}
 	if a.Server.Chat != nil {

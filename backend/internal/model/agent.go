@@ -72,6 +72,7 @@ type AgentStep struct {
 // AgentTool is a tool call within a step, with its main input shortened for display.
 type AgentTool struct {
 	Name   string `json:"name"`
+	Kind   string `json:"kind,omitempty"`
 	Target string `json:"target,omitempty"`
 	Failed bool   `json:"failed,omitempty"`
 }

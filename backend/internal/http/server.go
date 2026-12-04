@@ -46,6 +46,7 @@ type Server struct {
 	OIDC         *OIDCClient
 	Usage        *usecase.UsageTracker
 	Agents       *usecase.Agents
+	Personas     *usecase.Personas
 	WS           *usecase.WorkspaceSettings
 	Models       func(ctx echo.Context) ([]model.ModelInfo, error)
 	log          *slog.Logger
@@ -298,10 +299,21 @@ func (s *Server) routes() {
 	api.POST("/chats/:id/files", s.requireRole(model.RoleEngineer, s.handleChatFileUpload), echomw.BodyLimit("19MiB"))
 	api.GET("/chats/:id/files/:fileId", s.handleChatFileGet)
 	api.DELETE("/chats/:id/files/:fileId", s.requireRole(model.RoleEngineer, s.handleChatFileDelete))
+	api.GET("/chats/:id/deliveries", s.handleChatDeliveries)
+	api.GET("/chats/:id/approvals", s.handleChatApprovals)
+	api.POST("/chats/:id/deliveries/:did/retry", s.requireRole(model.RoleEngineer, s.handleChatDeliveryRetry))
 	api.POST("/chats/:id/permissions/:reqId", s.requireRole(model.RoleEngineer, s.handleChatPermission))
 	api.POST("/chats/:id/work-order-draft", s.requireRole(model.RoleEngineer, s.handleChatWorkOrderDraft))
 	api.GET("/chats/:id/related-knowledge", s.handleChatRelatedKnowledge)
 	api.GET("/chat/models", s.handleChatModels)
+
+	api.GET("/personas", s.handleListPersonas)
+	api.POST("/personas", s.requireRole(model.RoleEngineer, s.handleCreatePersona))
+	api.GET("/personas/templates", s.handlePersonaTemplates)
+	api.GET("/personas/:id", s.handleGetPersona)
+	api.PATCH("/personas/:id", s.requireRole(model.RoleEngineer, s.handleUpdatePersona))
+	api.DELETE("/personas/:id", s.requireRole(model.RoleEngineer, s.handleDeletePersona))
+	api.GET("/harnesses", s.handleListHarnesses)
 
 	api.GET("/agents", s.handleListAgents)
 	api.POST("/agents/:agent/enabled", s.requireRole(model.RoleAdmin, s.handleSetAgentEnabled))

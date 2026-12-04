@@ -32,7 +32,7 @@ func chatError(c echo.Context, err error) error {
 }
 
 func (s *Server) handleListChats(c echo.Context) error {
-	chats, err := s.Chat.List(c.Request().Context(), currentUser(c))
+	chats, err := s.Chat.ListSummaries(c.Request().Context(), currentUser(c))
 	if err != nil {
 		return chatError(c, err)
 	}
@@ -44,11 +44,12 @@ func (s *Server) handleCreateChat(c echo.Context) error {
 		Title     string `json:"title"`
 		ProjectID string `json:"project_id"`
 		Model     string `json:"model"`
+		PersonaID string `json:"persona_id"`
 	}
 	if err := c.Bind(&req); err != nil {
 		return errorJSON(c, http.StatusBadRequest, "INVALID_REQUEST", "invalid JSON body")
 	}
-	ch, err := s.Chat.Create(c.Request().Context(), currentUser(c), req.Title, req.ProjectID, req.Model)
+	ch, err := s.Chat.CreateFor(c.Request().Context(), currentUser(c), req.Title, req.ProjectID, req.Model, req.PersonaID)
 	if err != nil {
 		return chatError(c, err)
 	}
@@ -68,6 +69,7 @@ func (s *Server) handleUpdateChat(c echo.Context) error {
 		Title     *string `json:"title"`
 		Model     *string `json:"model"`
 		ProjectID *string `json:"project_id"`
+		PersonaID *string `json:"persona_id"`
 	}
 	if err := c.Bind(&req); err != nil {
 		return errorJSON(c, http.StatusBadRequest, "INVALID_REQUEST", "invalid JSON body")
@@ -75,6 +77,11 @@ func (s *Server) handleUpdateChat(c echo.Context) error {
 	ch, err := s.Chat.Update(c.Request().Context(), currentUser(c), c.Param("id"), req.Title, req.Model, req.ProjectID)
 	if err != nil {
 		return chatError(c, err)
+	}
+	if req.PersonaID != nil {
+		if ch, err = s.Chat.SetPersona(c.Request().Context(), currentUser(c), c.Param("id"), *req.PersonaID); err != nil {
+			return chatError(c, err)
+		}
 	}
 	return c.JSON(http.StatusOK, map[string]any{"chat": ch})
 }
@@ -212,21 +219,28 @@ func attrEscape(s string) string {
 	return b.String()
 }
 
-// chatStepTool is model.AgentTool with every field always present in a step frame.
+// chatStepTool is model.AgentTool with every field always present in a step frame; class is the gate's, when the turn ran through it.
 type chatStepTool struct {
 	Name   string `json:"name"`
 	Target string `json:"target"`
 	Failed bool   `json:"failed"`
+	Class  string `json:"class,omitempty"`
 }
 
 // handleChatSend answers the message as a server-sent event stream:
-// user_message, repo (a project chat), delta, step, permission and permission_resolved..., then done or error.
-// Failures before the message is stored are ordinary JSON errors.
+// user_message, route (an agent answers), repo (a project chat), delta, step, permission and permission_resolved..., then done or error.
+// Failures before the message is stored are ordinary JSON errors. A repeated idem_key answers one `duplicate` event {"state": <delivery state>} and closes the stream, running no turn.
 func (s *Server) handleChatSend(c echo.Context) error {
 	var in usecase.ChatSend
 	if err := c.Bind(&in); err != nil {
 		return errorJSON(c, http.StatusBadRequest, "INVALID_REQUEST", "invalid JSON body")
 	}
+	return s.streamTurn(c, func(emit func(usecase.ChatEvent)) error {
+		return s.Chat.Send(c.Request().Context(), currentUser(c), c.Param("id"), in, emit)
+	})
+}
+
+func (s *Server) streamTurn(c echo.Context, run func(emit func(usecase.ChatEvent)) error) error {
 	res := c.Response()
 	flusher, _ := res.Writer.(http.Flusher)
 	rc := http.NewResponseController(res.Writer)
@@ -246,20 +260,31 @@ func (s *Server) handleChatSend(c echo.Context) error {
 		}
 		payload := map[string]any{}
 		switch ev.Kind {
+		case "duplicate":
+			payload["state"] = ev.Outcome
 		case "delta":
 			payload["text"] = ev.Text
 		case "title":
 			payload["title"] = ev.Text
 		case "repo":
 			payload["project_id"], payload["sha"] = ev.ProjectID, ev.SHA
+		case "route":
+			payload["persona_id"], payload["reason"] = ev.PersonaID, ev.Reason
 		case "step":
 			tools := make([]chatStepTool, 0, len(ev.Tools))
-			for _, t := range ev.Tools {
-				tools = append(tools, chatStepTool(t))
+			for i, t := range ev.Tools {
+				st := chatStepTool{Name: t.Name, Target: t.Target, Failed: t.Failed}
+				if i < len(ev.Classes) {
+					st.Class = ev.Classes[i]
+				}
+				tools = append(tools, st)
 			}
 			payload["tools"] = tools
 		case "permission":
 			payload["id"], payload["server"], payload["tool"], payload["input"] = ev.ReqID, ev.Server, ev.Tool, ev.Input
+			if ev.ApprovalID != "" {
+				payload["approval_id"], payload["action"], payload["reason"], payload["taint_sources"] = ev.ApprovalID, ev.Action, ev.Reason, ev.TaintSources
+			}
 		case "permission_resolved":
 			payload["id"], payload["outcome"] = ev.ReqID, ev.Outcome
 		case "error":
@@ -276,8 +301,86 @@ func (s *Server) handleChatSend(c echo.Context) error {
 			flusher.Flush()
 		}
 	}
-	if err := s.Chat.Send(c.Request().Context(), currentUser(c), c.Param("id"), in, emit); err != nil {
+	if err := run(emit); err != nil {
 		return chatError(c, err)
 	}
 	return nil
+}
+
+type deliveryJSON struct {
+	ID           string   `json:"id"`
+	MessageID    string   `json:"message_id"`
+	ThreadID     string   `json:"thread_id"`
+	Lane         string   `json:"lane"`
+	ToID         string   `json:"to_id"`
+	Origin       string   `json:"origin"`
+	Kind         string   `json:"kind"`
+	Trust        string   `json:"trust"`
+	Hop          int      `json:"hop"`
+	ParentID     string   `json:"parent_id"`
+	State        string   `json:"state"`
+	Acted        bool     `json:"acted"`
+	Tainted      bool     `json:"tainted"`
+	TaintSources []string `json:"taint_sources"`
+	Attempt      int      `json:"attempt"`
+	Error        string   `json:"error"`
+	CreatedAt    string   `json:"created_at"`
+	UpdatedAt    string   `json:"updated_at"`
+}
+
+type approvalJSON struct {
+	ID           string   `json:"id"`
+	DeliveryID   string   `json:"delivery_id"`
+	ThreadID     string   `json:"thread_id"`
+	PersonaID    string   `json:"persona_id"`
+	Action       string   `json:"action"`
+	Server       string   `json:"server"`
+	Tool         string   `json:"tool"`
+	Input        string   `json:"input"`
+	Class        string   `json:"class"`
+	Reason       string   `json:"reason"`
+	TaintSources []string `json:"taint_sources"`
+	State        string   `json:"state"`
+	DecidedAt    *string  `json:"decided_at"`
+	CreatedAt    string   `json:"created_at"`
+}
+
+func (s *Server) handleChatDeliveries(c echo.Context) error {
+	ds, err := s.Chat.Deliveries(c.Request().Context(), currentUser(c), c.Param("id"))
+	if err != nil {
+		return chatError(c, err)
+	}
+	out := make([]deliveryJSON, len(ds))
+	for i, d := range ds {
+		out[i] = deliveryJSON{ID: d.ID, MessageID: d.MessageID, ThreadID: d.ThreadID, Lane: d.Lane, ToID: d.ToID, Origin: d.Origin,
+			Kind: string(d.Kind), Trust: string(d.Trust), Hop: d.Hop, ParentID: d.ParentID, State: string(d.State), Acted: d.Acted,
+			Tainted: d.Tainted, TaintSources: d.TaintSources, Attempt: d.Attempt, Error: d.Error,
+			CreatedAt: d.CreatedAt.UTC().Format(time.RFC3339), UpdatedAt: d.UpdatedAt.UTC().Format(time.RFC3339)}
+	}
+	return c.JSON(http.StatusOK, map[string]any{"deliveries": out})
+}
+
+func (s *Server) handleChatApprovals(c echo.Context) error {
+	aps, err := s.Chat.Approvals(c.Request().Context(), currentUser(c), c.Param("id"))
+	if err != nil {
+		return chatError(c, err)
+	}
+	out := make([]approvalJSON, len(aps))
+	for i, a := range aps {
+		out[i] = approvalJSON{ID: a.ID, DeliveryID: a.DeliveryID, ThreadID: a.ThreadID, PersonaID: a.PersonaID, Action: a.Action,
+			Server: a.Server, Tool: a.Tool, Input: a.Input, Class: string(a.Class), Reason: a.Reason, TaintSources: a.TaintSources,
+			State: a.State, CreatedAt: a.CreatedAt.UTC().Format(time.RFC3339)}
+		if a.DecidedAt != nil {
+			t := a.DecidedAt.UTC().Format(time.RFC3339)
+			out[i].DecidedAt = &t
+		}
+	}
+	return c.JSON(http.StatusOK, map[string]any{"approvals": out})
+}
+
+// handleChatDeliveryRetry streams the retried turn exactly as a send does.
+func (s *Server) handleChatDeliveryRetry(c echo.Context) error {
+	return s.streamTurn(c, func(emit func(usecase.ChatEvent)) error {
+		return s.Chat.Retry(c.Request().Context(), currentUser(c), c.Param("id"), c.Param("did"), emit)
+	})
 }
