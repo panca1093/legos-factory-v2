@@ -20,7 +20,7 @@
 .lg-thread-pane > .lg-main { flex: 1; }
 .lg-reply .plain { white-space: pre-wrap; margin: 0; }
 .lg-reply .md :is(pre) { overflow-x: auto; padding: 10px 12px; border-radius: var(--radius-md); background: var(--surface-2); font: 12px/18px var(--font-mono); }
-.lg-usermsg { justify-self: end; max-width: 80%; padding: 10px 14px; border-radius: var(--radius-2xl); border-bottom-right-radius: var(--radius-xs); background: var(--brand); color: var(--on-brand); font-size: 14px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; animation: lg-rise var(--dur-slow) var(--ease-out) both; }
+.lg-usermsg { justify-self: end; max-width: 80%; padding: 10px 14px; border-radius: var(--radius-2xl); border-bottom-right-radius: var(--radius-xs); background: var(--info-soft); color: var(--ink); border: 1px solid color-mix(in srgb, var(--info) 18%, transparent); font-size: 14px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; animation: lg-rise var(--dur-slow) var(--ease-out) both; }
 .lg-turnrow { display: flex; align-items: flex-start; gap: var(--space-3); min-width: 0; animation: lg-rise var(--dur-slow) var(--ease-out) both; }
 .lg-msgs { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); max-width: var(--thread-width); margin: 0 auto; width: 100%; }
 .lg-thread-title { display: grid; gap: 2px; min-width: 0; }
