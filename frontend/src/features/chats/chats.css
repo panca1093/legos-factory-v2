@@ -191,7 +191,7 @@
 }
 .md table {
   width: 100%;
-  min-width: 640px;
+  min-width: 480px;
   border-collapse: collapse;
   font-size: 13px;
   line-height: 19px;
@@ -205,7 +205,10 @@
 .md th {
   background: var(--surface-2);
   font-weight: 600;
-  white-space: nowrap;
+}
+/* Long identifiers break anywhere so the table fits; plain words still wrap whole. */
+.md td code {
+  overflow-wrap: anywhere;
 }
 .md tbody tr:last-child td {
   border-bottom: 0;
