@@ -40,6 +40,24 @@ type Personas struct {
 	// Lanes and Approvals, when set, turn an agent's status into working or waiting.
 	Lanes     PersonaLanes
 	Approvals PersonaApprovals
+	// SkillNames, when set, rejects skill names that are not installed.
+	SkillNames interface {
+		Unknown(ctx context.Context, names []string) ([]string, error)
+	}
+}
+
+func (s *Personas) checkSkills(ctx context.Context, names []string) error {
+	if s.SkillNames == nil || len(names) == 0 {
+		return nil
+	}
+	bad, err := s.SkillNames.Unknown(ctx, names)
+	if err != nil {
+		return err
+	}
+	if len(bad) > 0 {
+		return invalidf("unknown skills: %s", strings.Join(bad, ", "))
+	}
+	return nil
 }
 
 // markActivity sets working for an agent with a running delivery and waiting for one with a pending approval.
@@ -126,6 +144,9 @@ func (s *Personas) Create(ctx context.Context, u *model.User, in PersonaInput) (
 	if err := validatePersona(p); err != nil {
 		return nil, err
 	}
+	if err := s.checkSkills(ctx, p.Skills); err != nil {
+		return nil, err
+	}
 	if p.MCPAllow == nil {
 		p.MCPAllow = []string{}
 	}
@@ -184,6 +205,9 @@ func (s *Personas) Update(ctx context.Context, u *model.User, id string, in Pers
 		p.MCPAllow = *in.MCPAllow
 	}
 	if in.Skills != nil {
+		if err := s.checkSkills(ctx, *in.Skills); err != nil {
+			return nil, err
+		}
 		p.Skills = *in.Skills
 	}
 	if in.GreetingRank != nil {

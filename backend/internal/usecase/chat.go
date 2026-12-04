@@ -116,6 +116,10 @@ type Chat struct {
 		Revoke(ctx context.Context, token string) error
 	}
 	HubURL string
+	// Skills, when set, lists an agent's installed skills after its soul.
+	Skills interface {
+		SkillsPrompt(ctx context.Context, persona model.Persona, withHub bool) string
+	}
 	// Dir is the empty directory chat agents run in.
 	Dir string
 	// Repo returns the project's checkout and its HEAD, refreshed first when asked; nil means chats never read code.
@@ -985,6 +989,12 @@ func (c *Chat) answer(ctx context.Context, gone <-chan struct{}, ch *model.Chat,
 	soul, fingerprint := "", ""
 	if persona != nil {
 		soul, fingerprint = persona.Soul+"\n\n", persona.ID+"\x00"+persona.Harness+"\x00"+persona.Model+"\x00"+persona.Soul
+		if c.Skills != nil {
+			skillsViaHub := false // the hub integration sets this to true when the turn passes the hub MCP server
+			if sp := c.Skills.SkillsPrompt(ctx, *persona, skillsViaHub); sp != "" {
+				soul, fingerprint = soul+sp+"\n\n", fingerprint+"\x00"+sp
+			}
+		}
 		if c.PersonaRunner != nil {
 			var err error
 			if h, env, args, err = c.PersonaRunner(ctx, ch.UserID, persona.Harness); err != nil {

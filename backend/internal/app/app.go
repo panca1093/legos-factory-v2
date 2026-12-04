@@ -404,6 +404,11 @@ func Build(cfg *model.Config, log *slog.Logger) (*App, error) {
 	srv.Hub = &hub.Hub{Sessions: hubSessions, Guard: usecase.HubGuard{Chat: srv.Chat},
 		Up: &usecase.HubUpstreams{MCP: mcpServers, Personas: &store.PersonaRepo{DB: db}, Settings: settingsRepo, CallTool: agent.CallMCPTool}}
 	srv.Chat.HubSessions, srv.Chat.HubURL = hubSessions, "http://"+hubHostPort(cfg.Addr)+"/api/v1/hub/mcp"
+	skillsCatalog := &usecase.Skills{Store: &store.SkillRepo{DB: db}, Personas: &store.PersonaRepo{DB: db}, DataDir: cfg.DataDir}
+	if err := skillsCatalog.SeedBuiltin(context.Background()); err != nil {
+		log.Error("seed built-in skills", "err", err)
+	}
+	srv.Skills, srv.Chat.Skills, personas.SkillNames = skillsCatalog, skillsCatalog, skillsCatalog
 	if acpMode {
 		srv.Chat.PersonaRunner = func(ctx context.Context, userID, id string) (usecase.Harness, []string, []string, error) {
 			if err := agents.Ready(ctx, id); err != nil {
