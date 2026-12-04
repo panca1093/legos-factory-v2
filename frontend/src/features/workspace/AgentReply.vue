@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { ChevronRight, GitPullRequest, RotateCw } from "lucide-vue-next";
+import {
+  Check,
+  ChevronRight,
+  GitPullRequest,
+  RotateCw,
+  X,
+} from "lucide-vue-next";
 import type { ChatMessage } from "../../stores/chats";
 import type { ChatPermissionDecision } from "../../types/api";
 import type { Persona } from "../../types/workspace";
@@ -44,6 +50,12 @@ const waiting = computed(
       >{{ initial(persona?.name ?? "A") }}</span
     >
     <div class="lg-turn">
+      <div v-if="persona" class="lg-turn-who">
+        <b>{{ persona.name }}</b>
+        <span v-if="persona.model || message.usage?.model" class="lg-hint"
+          >· {{ message.usage?.model || persona.model }}</span
+        >
+      </div>
       <details v-if="message.thinking" class="lg-think" data-test="thinking">
         <summary>
           <ChevronRight class="icon" aria-hidden="true" />{{
@@ -69,12 +81,23 @@ const waiting = computed(
             v-for="(s, i) in steps"
             :key="i"
             class="lg-step"
-            :class="{ failed: s.failed }"
+            :class="{
+              failed: s.failed,
+              done: !s.failed && !(message.pending && i === steps.length - 1),
+              running: !s.failed && message.pending && i === steps.length - 1,
+            }"
           >
+            <span class="lg-step-dot" aria-hidden="true">
+              <X v-if="s.failed" class="icon" />
+              <Check
+                v-else-if="!(message.pending && i === steps.length - 1)"
+                class="icon"
+              />
+            </span>
             <span v-if="s.class" class="cls">{{
               s.class.replace("_", " ")
             }}</span>
-            <span>{{ stepLine(s) }}</span>
+            <span class="lg-step-line">{{ stepLine(s) }}</span>
           </div>
         </div>
       </details>

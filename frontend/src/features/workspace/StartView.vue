@@ -44,6 +44,11 @@ const spaceName = computed(
     "Choose a space",
 );
 const first = computed(() => session.user?.name.split(" ")[0] ?? "");
+const greeting = computed(() => {
+  const h = new Date().getHours();
+  const part = h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
+  return first.value ? `${part}, ${first.value}` : part;
+});
 const starters = [
   "Explain how this codebase is laid out",
   "What changed in the last week?",
@@ -143,10 +148,9 @@ async function send(p: {
     <div class="lg-center lg-start">
       <div class="lg-center-col">
         <div class="lg-mark" aria-hidden="true">L</div>
-        <h1 class="lg-display" style="margin: 0; font-weight: 500">
-          {{ first ? `Hello, ${first}` : "Hello" }}
+        <h1 class="lg-display" style="margin: 0">
+          {{ greeting }}
         </h1>
-        <p class="lg-hint" style="margin: 0">What should we work on?</p>
         <ChatComposer
           ref="composer"
           v-model:persona="picked"
@@ -159,39 +163,43 @@ async function send(p: {
           @send="send"
           @error="toast"
         />
-        <Popover v-model:open="menu" up>
-          <template #trigger="{ toggle }">
-            <Button
-              small
-              data-test="space-picker"
-              :aria-expanded="menu"
-              @click="toggle"
-              ><Folder class="icon" />{{ spaceName }}<ChevronDown class="icon"
-            /></Button>
-          </template>
-          <button
-            v-for="p in factory.projects"
-            :key="p.id"
-            type="button"
-            :aria-pressed="p.id === space"
-            @click="
-              router.replace({ query: { ...route.query, space: p.id } });
-              menu = false;
-            "
-          >
-            <Check
-              class="icon"
-              :style="{ opacity: p.id === space ? 1 : 0 }"
-            />{{ p.name }}
-          </button>
-          <button type="button" @click="openAdd()">
-            <FolderPlus class="icon" />Add folder as space…
-            <span class="lg-kbd"><kbd>⌘</kbd><kbd>O</kbd></span>
-          </button>
-          <button type="button" @click="openAdd('clone')">
-            <GitFork class="icon" />Clone a repository…
-          </button>
-        </Popover>
+        <div class="lg-start-space">
+          <Popover v-model:open="menu" up>
+            <template #trigger="{ toggle }">
+              <Button
+                variant="ghost"
+                small
+                class="lg-space-trigger"
+                data-test="space-picker"
+                :aria-expanded="menu"
+                @click="toggle"
+                ><Folder class="icon" />{{ spaceName }}<ChevronDown class="icon"
+              /></Button>
+            </template>
+            <button
+              v-for="p in factory.projects"
+              :key="p.id"
+              type="button"
+              :aria-pressed="p.id === space"
+              @click="
+                router.replace({ query: { ...route.query, space: p.id } });
+                menu = false;
+              "
+            >
+              <Check
+                class="icon"
+                :style="{ opacity: p.id === space ? 1 : 0 }"
+              />{{ p.name }}
+            </button>
+            <button type="button" @click="openAdd()">
+              <FolderPlus class="icon" />Add folder as space…
+              <span class="lg-kbd"><kbd>⌘</kbd><kbd>O</kbd></span>
+            </button>
+            <button type="button" @click="openAdd('clone')">
+              <GitFork class="icon" />Clone a repository…
+            </button>
+          </Popover>
+        </div>
         <div class="lg-chips" aria-label="Starters">
           <button
             v-for="s in starters"

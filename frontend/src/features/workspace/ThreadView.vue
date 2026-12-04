@@ -234,16 +234,20 @@ onMounted(() => {
   <div class="lg-thread-pane">
     <section class="lg-main" aria-label="Thread">
       <div class="lg-thread-head">
-        <h1>{{ chatTitle(chat) }}</h1>
-        <span v-if="space" class="lg-hint">{{ space.repo_url }}</span>
+        <div class="lg-thread-title">
+          <h1>{{ chatTitle(chat) }}</h1>
+          <span v-if="space" class="lg-hint"
+            >Space {{ space.repo_url }}</span
+          >
+        </div>
         <span class="grow" style="flex: 1"></span>
         <span v-if="chip" class="lg-route" data-test="route-chip">
           <span
             class="lg-avatar sm"
             :style="{
               background: personaColor(routedPersona?.color ?? 'brand'),
-              width: '20px',
-              height: '20px',
+              width: '22px',
+              height: '22px',
             }"
             aria-hidden="true"
             >{{ initial(routedPersona?.name ?? "") }}</span
@@ -261,7 +265,6 @@ onMounted(() => {
               v-if="m.role === 'user'"
               style="display: grid; gap: 6px; justify-items: end"
             >
-              <p class="lg-usermsg">{{ m.content }}</p>
               <div v-if="m.attachments?.length" class="atts">
                 <AttachmentChip
                   v-for="a in m.attachments"
@@ -274,6 +277,7 @@ onMounted(() => {
                   thumb
                 />
               </div>
+              <p class="lg-usermsg">{{ m.content }}</p>
             </div>
             <AgentReply
               v-else
@@ -301,6 +305,9 @@ onMounted(() => {
           :chat-id="chatId"
           :models="store.models"
           :personas="personas.personas"
+          :placeholder="
+            routedPersona ? `Reply to ${routedPersona.name}` : 'Reply…'
+          "
           :busy="busy"
           :can-stop="session.canWrite"
           :stopping="!!store.stopping[chatId]"

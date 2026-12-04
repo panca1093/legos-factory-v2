@@ -349,8 +349,8 @@
   flex-shrink: 0;
   container: composer / inline-size;
   display: grid;
-  gap: var(--space-1);
-  padding: var(--space-3) var(--space-3) var(--space-2) var(--space-4);
+  gap: var(--space-3);
+  padding: 16px 16px 12px 18px;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius-2xl);
@@ -370,14 +370,21 @@
   background: var(--tint);
 }
 .composer .ch-chips {
-  margin: 0 0 var(--space-1);
+  margin: 0;
+  gap: 8px;
+}
+.composer .ch-chip {
+  padding: 6px 10px;
+  border-radius: var(--radius-md);
+  border-color: transparent;
+  background: var(--surface-2);
 }
 .lg-start .composer {
   gap: var(--space-3);
-  padding: var(--space-4) var(--space-4) var(--space-3);
+  padding: 16px 16px 12px 18px;
 }
 .lg-start .composer textarea {
-  min-height: 84px;
+  min-height: 54px;
 }
 .composer textarea {
   width: 100%;
@@ -423,25 +430,62 @@
 .composer .ch-hint.over {
   color: var(--danger);
 }
+.composer .ch-agent-btn {
+  padding: 4px 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.composer .ch-agent-btn[disabled] {
+  opacity: 1;
+}
+.composer .ch-agent-av {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  color: var(--on-brand);
+  font-size: 11px;
+  font-weight: 650;
+}
+.composer .ch-agent-av::before {
+  content: attr(data-initial);
+}
 .composer .ch-end {
   display: flex;
   min-width: 0;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-3);
   margin-left: auto;
 }
 .composer .ch-agent-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   min-width: 0;
-  max-width: 150px;
+  max-width: 170px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 13px;
+  color: var(--ink);
+}
+.composer .ch-agent-perm .icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+}
+.composer .ch-mic {
+  color: var(--muted);
 }
 .composer .ch-send {
   display: grid;
   place-items: center;
-  width: var(--control-height-sm);
-  height: var(--control-height-sm);
+  width: 36px;
+  height: 36px;
   padding: 0;
   border: 0;
   border-radius: var(--radius-full);

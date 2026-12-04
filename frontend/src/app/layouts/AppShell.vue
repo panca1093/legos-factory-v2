@@ -34,7 +34,10 @@ const isThread = computed(() => route.name === "thread");
 const inProject = computed(() => /^\/projects\/[^/]+/.test(route.path));
 const bare = computed(() => !!route.meta.bare);
 const crumb = computed(() => {
-  if (!isThread.value) return [String(route.meta.title ?? "Legos")];
+  if (!isThread.value) {
+    const title = String(route.meta.title ?? "Legos");
+    return title === "Legos" ? ["Legos"] : ["Legos", title];
+  }
   const space = String(route.params.projectId);
   const chat = chats.chats.find((c) => c.id === route.params.chatId);
   return [
