@@ -1413,3 +1413,15 @@
 .md-diagram-view svg text {
   font-family: var(--font-sans);
 }
+/* Graphviz draws black on a white page; follow the theme's ink and surface instead, keeping colours the diagram set itself. */
+.md-diagram-view[data-kind="dot"] svg [fill="white"],
+.md-diagram-view[data-kind="dot"] svg [fill="#ffffff"] {
+  fill: transparent;
+}
+.md-diagram-view[data-kind="dot"] svg [stroke="black"] {
+  stroke: var(--ink);
+}
+.md-diagram-view[data-kind="dot"] svg [fill="black"],
+.md-diagram-view[data-kind="dot"] svg text:not([fill]) {
+  fill: var(--ink);
+}

@@ -92,6 +92,7 @@ async function renderDiagram(pre: HTMLElement, lang: string) {
   bar.className = "md-diagram-bar";
   const view = document.createElement("div");
   view.className = "md-diagram-view";
+  view.dataset.kind = lang === "graphviz" ? "dot" : lang;
   pre.replaceWith(box);
   box.append(bar, view, pre);
   pre.hidden = true;
