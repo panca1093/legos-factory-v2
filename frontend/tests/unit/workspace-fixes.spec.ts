@@ -297,24 +297,13 @@ describe("agent form", () => {
 });
 
 describe("agent panel", () => {
-  it("confirms before deleting and hides delete from viewers", async () => {
-    useSession().user = user("OWNER") as never;
-    const w = mount(ThreadMenu, {
-      props: { chatId: "c1" },
-      global: { plugins: [router()] },
-      attachTo: document.body,
-    });
-    const del = () =>
-      w.findAll("button").find((b) => b.text() === "Delete thread");
+  it("sets the thread width from the menu", async () => {
+    const w = mount(ThreadMenu, { attachTo: document.body });
     await w.find('[data-test="thread-menu"]').trigger("click");
-    await del()!.trigger("click");
-    expect(w.emitted("remove")).toBeUndefined();
-    await w.find('[data-test="confirm-delete"]').trigger("click");
-    expect(w.emitted("remove")).toHaveLength(1);
-    useSession().user = user("VIEWER") as never;
-    await w.find('[data-test="thread-menu"]').trigger("click");
-    await flushPromises();
-    expect(del()).toBeUndefined();
+    const wide = w.findAll("button").find((b) => b.text() === "Wide")!;
+    await wide.trigger("click");
+    expect(useWorkspaceUi().threadWidth.value).toBe("wide");
+    expect(w.text()).not.toContain("Delete thread");
     w.unmount();
   });
 });

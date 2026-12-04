@@ -89,20 +89,6 @@ const held = computed(() => {
 const heldPersona = computed(() =>
   personaOf([...messages.value].reverse().find((m) => m.role === "assistant")),
 );
-const draftBlocker = computed(() =>
-  !session.canWrite
-    ? "You have read-only access."
-    : !chat.value?.project_id
-      ? "Choose a space first."
-      : busy.value
-        ? "Wait for the reply to finish."
-        : !messages.value.some(
-              (m) =>
-                m.role === "assistant" && !m.pending && !m.error && m.content,
-            )
-          ? "Wait for a first reply before capturing the conversation."
-          : "",
-);
 const lastErrorId = computed(() => {
   const last = messages.value.at(-1);
   return last?.role === "assistant" && last.error && !busy.value ? last.id : 0;
@@ -169,15 +155,6 @@ const updatePersona = (p: {
       ...(p.permission ? { permission: p.permission } : {}),
     })
     .catch(fail);
-async function remove() {
-  try {
-    await store.remove(chatId.value);
-    await router.replace("/start");
-    toast("Thread deleted");
-  } catch (e) {
-    fail(e);
-  }
-}
 function scrolled() {
   const el = scroller.value;
   if (el) stick = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
@@ -246,13 +223,7 @@ onMounted(() => {
       :style="{ '--thread-width': THREAD_WIDTHS[ui.threadWidth.value] }"
     >
       <h1 class="sr-only">{{ chatTitle(chat) }}</h1>
-      <ThreadMenu
-        :chat-id="chatId"
-        :project-id="chat?.project_id"
-        :draft-blocker="draftBlocker"
-        @remove="remove"
-        @error="toast"
-      />
+      <ThreadMenu />
       <div ref="scroller" class="lg-scroll" @scroll="scrolled">
         <div v-if="!messages.length" class="lg-center">
           <p class="lg-hint">Ask anything to get started.</p>
