@@ -1,3 +1,5 @@
+import { ref } from "vue";
+
 type Bridge = { postMessage: (m: string) => void };
 
 export const nativeBridge = (
@@ -12,3 +14,9 @@ export function dragWindow(e: MouseEvent) {
     e.detail === 2 ? "wails:drag:doubleclick" : "wails:drag",
   );
 }
+
+// Native full screen hides the window buttons, so the titlebar no longer leaves room for them.
+const isFull = () =>
+  window.innerWidth >= screen.width && window.innerHeight >= screen.height;
+export const fullscreen = ref(isFull());
+window.addEventListener("resize", () => (fullscreen.value = isFull()));

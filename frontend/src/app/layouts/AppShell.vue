@@ -16,7 +16,7 @@ import IconButton from "../../components/ui/IconButton.vue";
 import Toast from "../../components/ui/Toast.vue";
 import CommandPalette from "./CommandPalette.vue";
 import ShellSidebar from "./ShellSidebar.vue";
-import { dragWindow, nativeBridge } from "./windowDrag";
+import { dragWindow, fullscreen, nativeBridge } from "./windowDrag";
 import ThreadTabs from "../../features/workspace/ThreadTabs.vue";
 
 const factory = useFactory(),
@@ -84,10 +84,11 @@ onBeforeUnmount(() => document.removeEventListener("keydown", shortcut));
   <div class="lg-app">
     <header
       class="lg-titlebar"
-      :class="{ native: !!nativeBridge }"
+      :class="{ native: !!nativeBridge && !fullscreen }"
       @mousedown="dragWindow"
     >
       <div class="lg-tb-lead" :class="{ side: ui.sideOpen.value }">
+        <span class="lg-tb-name">Legos</span>
         <IconButton
           class="lg-tb-btn"
           :label="ui.sideOpen.value ? 'Hide sidebar' : 'Show sidebar'"
@@ -95,7 +96,6 @@ onBeforeUnmount(() => document.removeEventListener("keydown", shortcut));
           @click="ui.sideOpen.value = !ui.sideOpen.value"
           ><PanelLeft class="icon"
         /></IconButton>
-        <span class="lg-tb-name">Legos</span>
       </div>
       <ThreadTabs v-if="ui.tabs.value.length" />
       <div v-else class="crumb">
