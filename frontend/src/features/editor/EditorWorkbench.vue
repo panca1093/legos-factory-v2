@@ -330,6 +330,9 @@ function backToProject() {
 .ew-body:has(.ew-comparebar) {
   grid-template-rows: auto minmax(0, 1fr);
 }
+.ew-comparebar + * {
+  grid-area: 2 / 1;
+}
 .ew-empty,
 .ew-state {
   display: grid;
