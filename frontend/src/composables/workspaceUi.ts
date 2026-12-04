@@ -9,6 +9,27 @@ const read = () => {
   }
 };
 const sideOpen = ref(read());
+const TABS = "legos-thread-tabs";
+const readTabs = (): string[] => {
+  try {
+    const v = JSON.parse(localStorage.getItem(TABS) ?? "[]");
+    return Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+};
+const tabs = ref(readTabs());
+watch(
+  tabs,
+  (ids) => {
+    try {
+      localStorage.setItem(TABS, JSON.stringify(ids));
+    } catch {
+      /* Browser storage can be disabled. */
+    }
+  },
+  { deep: true },
+);
 const panelOpen = ref(false);
 const paletteOpen = ref(false);
 const addSpaceOpen = ref(false);
@@ -28,4 +49,5 @@ export const useWorkspaceUi = () => ({
   paletteOpen,
   addSpaceOpen,
   addSpaceStart,
+  tabs,
 });

@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { X } from "lucide-vue-next";
 import { useRoute, useRouter } from "vue-router";
 import { useToast } from "../../composables/useToast";
 import { useWorkspaceUi } from "../../composables/workspaceUi";
 import { useSession } from "../../stores/session";
 import { useChats, type ChatMessage } from "../../stores/chats";
-import { useFactory } from "../../stores/factory";
 import { usePersonas } from "../../stores/personas";
 import { ApiError, type ChatPermissionDecision } from "../../types/api";
 import type { PermissionLevel } from "../../types/workspace";
@@ -16,17 +16,10 @@ import "../chats/chats.css";
 import AgentPanel from "./AgentPanel.vue";
 import AgentReply from "./AgentReply.vue";
 import HeldApproval from "./HeldApproval.vue";
-import {
-  GENERAL_SPACE,
-  initial,
-  personaColor,
-  routeChipText,
-  threadPath,
-} from "./workspace";
+import { initial, personaColor, routeChipText, threadPath } from "./workspace";
 
 const store = useChats(),
   personas = usePersonas(),
-  factory = useFactory(),
   session = useSession(),
   route = useRoute(),
   router = useRouter(),
@@ -39,14 +32,27 @@ const scroller = ref<HTMLElement>(),
 let stick = true;
 
 const chatId = computed(() => String(route.params.chatId ?? ""));
+const tabChats = computed(() =>
+  ui.tabs.value.flatMap((id) => store.chats.find((c) => c.id === id) ?? []),
+);
+watch(
+  chatId,
+  (id) => {
+    if (id && !ui.tabs.value.includes(id)) ui.tabs.value.push(id);
+  },
+  { immediate: true },
+);
+function closeTab(id: string) {
+  const open = tabChats.value;
+  const at = open.findIndex((c) => c.id === id);
+  ui.tabs.value = ui.tabs.value.filter((t) => t !== id);
+  if (id !== chatId.value) return;
+  const next = open[at + 1] ?? open[at - 1];
+  router.push(next ? threadPath(next) : "/start");
+}
 const chat = computed(() => store.chats.find((c) => c.id === chatId.value));
 const messages = computed(() => store.messages[chatId.value] ?? []);
 const busy = computed(() => !!store.busy[chatId.value]);
-const space = computed(() =>
-  route.params.projectId === GENERAL_SPACE
-    ? undefined
-    : factory.projects.find((p) => p.id === route.params.projectId),
-);
 const only = computed(() =>
   personas.personas.length === 1 ? personas.personas[0] : undefined,
 );
@@ -246,13 +252,30 @@ onMounted(() => {
   <div class="lg-thread-pane">
     <section class="lg-main" aria-label="Thread">
       <div class="lg-thread-head">
-        <div class="lg-thread-title">
-          <h1>{{ chatTitle(chat) }}</h1>
-          <span v-if="space" class="lg-hint"
-            >Space {{ space.repo_url }}</span
+        <h1 class="sr-only">{{ chatTitle(chat) }}</h1>
+        <nav class="lg-tabs" aria-label="Open threads">
+          <div
+            v-for="c in tabChats"
+            :key="c.id"
+            class="lg-tab"
+            :class="{ on: c.id === chatId }"
           >
-        </div>
-        <span class="grow" style="flex: 1"></span>
+            <RouterLink
+              :to="threadPath(c)"
+              :title="chatTitle(c)"
+              :aria-current="c.id === chatId ? 'page' : undefined"
+              ><i v-if="store.busy[c.id]" class="live" aria-hidden="true"></i
+              ><span>{{ chatTitle(c) }}</span></RouterLink
+            >
+            <button
+              type="button"
+              :aria-label="`Close ${chatTitle(c)}`"
+              @click="closeTab(c.id)"
+            >
+              <X class="icon" aria-hidden="true" />
+            </button>
+          </div>
+        </nav>
         <span v-if="chip" class="lg-route" data-test="route-chip">
           <span
             class="lg-avatar sm"

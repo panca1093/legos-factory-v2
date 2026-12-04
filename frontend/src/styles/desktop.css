@@ -20,6 +20,9 @@
 .lg-side .lg-space-chat { display: grid; place-items: center; flex: none; width: 27px; height: 30px; color: var(--muted); border-radius: var(--radius-md); }
 .lg-side .lg-space-chat:hover, .lg-side .lg-space-chat:focus-visible { background: var(--surface-2); color: var(--accent); }
 .lg-space-chat svg { width: 14px; height: 14px; }
+.lg-side .lg-space-chat { opacity: 0; transition: opacity var(--dur-fast); }
+.lg-space-row:hover .lg-space-chat, .lg-side .lg-space-chat:focus-visible { opacity: 1; }
+@media (hover: none) { .lg-side .lg-space-chat { opacity: 1; } }
 .lg-threads { display: grid; gap: 1px; margin: 2px 0 6px 18px; padding-left: 8px; border-left: 1px solid var(--line); }
 .lg-thread-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: 0; border-radius: var(--radius-md); background: none; text-align: left; font-size: 13px; color: var(--muted); transition: background var(--dur-fast), color var(--dur-fast); }
 .lg-thread-row:hover { background: var(--surface-2); color: var(--ink); }
@@ -32,9 +35,20 @@
 .lg-avatar.sm { width: 26px; height: 26px; font-size: 11px; color: var(--emerald-950); }
 .lg-side-foot { margin-top: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; padding-top: var(--space-3); border-top: 1px solid var(--line); }
 .lg-main { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; }
-.lg-thread-head { display: flex; align-items: center; gap: var(--space-3); padding: 14px var(--space-6); border-bottom: 1px solid var(--line); }
+.lg-thread-head { display: flex; align-items: center; gap: var(--space-3); min-width: 0; padding: 6px var(--space-4); border-bottom: 1px solid var(--line); }
+.lg-tabs { display: flex; gap: 2px; flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.lg-tab { display: flex; align-items: center; flex: 0 1 200px; min-width: 90px; height: 30px; border-radius: var(--radius-md); color: var(--muted); font-size: 13px; }
+.lg-tab:hover { background: var(--surface-2); color: var(--ink); }
+.lg-tab.on { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: inset 0 0 0 1px var(--line); }
+.lg-tab a { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; height: 100%; padding: 0 4px 0 10px; color: inherit; text-decoration: none; }
+.lg-tab a span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lg-tab .live { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--info); }
+.lg-tab button { display: grid; place-items: center; flex: none; width: 22px; height: 22px; margin-right: 4px; border: 0; border-radius: var(--radius-xs); background: none; color: var(--muted); opacity: 0; }
+.lg-tab:hover button, .lg-tab.on button, .lg-tab button:focus-visible { opacity: 1; }
+.lg-tab button:hover { background: var(--surface-2); color: var(--ink); }
+.lg-tab button .icon { width: 13px; height: 13px; }
 .lg-thread-head h1 { margin: 0; font: 500 19px/26px var(--font-display); }
-.lg-route { display: inline-flex; align-items: center; gap: 8px; padding: 4px 10px 4px 4px; border-radius: var(--radius-full); background: var(--surface); border: 1px solid var(--line); font-size: 12px; }
+.lg-route { flex: none; display: inline-flex; align-items: center; gap: 8px; padding: 4px 10px 4px 4px; border-radius: var(--radius-full); background: var(--surface); border: 1px solid var(--line); font-size: 12px; }
 .lg-route small { color: var(--muted); }
 .lg-stack { display: flex; }
 .lg-stack .lg-avatar { border: 2px solid var(--canvas); margin-left: -6px; }

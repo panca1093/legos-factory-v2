@@ -153,6 +153,31 @@ describe("approvals after a reload", () => {
     w.unmount();
   });
 
+  it("opens threads as tabs and closing the current tab moves to its neighbour", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        url.endsWith("/messages") ? json({ messages: [] }) : json({}),
+      ),
+    );
+    useWorkspaceUi().tabs.value = [];
+    useChats().chats = [chat("c1"), chat("c2")];
+    usePersonas().loaded = true;
+    const r = router();
+    await r.push("/spaces/general/threads/c1");
+    const w = mount(ThreadView, {
+      global: { plugins: [r], stubs: { AgentPanel: true, ChatComposer: true } },
+    });
+    await r.push("/spaces/general/threads/c2");
+    await flushPromises();
+    expect(w.findAll(".lg-tab")).toHaveLength(2);
+    await w.findAll(".lg-tab button")[1].trigger("click");
+    await flushPromises();
+    expect(useWorkspaceUi().tabs.value).toEqual(["c1"]);
+    expect(r.currentRoute.value.path).toBe("/spaces/general/threads/c1");
+    w.unmount();
+  });
+
   it("moves a cold /chats/:id load to the chat's own space", async () => {
     vi.stubGlobal(
       "fetch",

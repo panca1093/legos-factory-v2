@@ -22,9 +22,11 @@
 .lg-reply .md :is(pre) { overflow-x: auto; padding: 10px 12px; border-radius: var(--radius-md); background: var(--surface-2); font: 12px/18px var(--font-mono); }
 .lg-usermsg { justify-self: end; max-width: 80%; padding: 10px 14px; border-radius: var(--radius-2xl); border-bottom-right-radius: var(--radius-xs); background: var(--brand); color: var(--on-brand); font-size: 14px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; animation: lg-rise var(--dur-slow) var(--ease-out) both; }
 .lg-turnrow { display: flex; align-items: flex-start; gap: var(--space-3); min-width: 0; animation: lg-rise var(--dur-slow) var(--ease-out) both; }
-.lg-msgs { display: grid; gap: var(--space-5); max-width: var(--thread-width); margin: 0 auto; width: 100%; }
+.lg-msgs { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); max-width: var(--thread-width); margin: 0 auto; width: 100%; }
 .lg-thread-title { display: grid; gap: 2px; min-width: 0; }
 .lg-thread-title h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lg-turn { grid-template-columns: minmax(0, 1fr); }
+.lg-reply .md { overflow-wrap: anywhere; }
 .lg-turn-who { display: flex; align-items: baseline; gap: 6px; font-size: 13px; }
 .lg-turn-who b { font-weight: 600; color: var(--ink); }
 .lg-think > summary .lg-think-ico { width: 14px; height: 14px; color: var(--muted); }
