@@ -41,7 +41,7 @@ it("shows the desktop shell: sidebar, titlebar, palette shortcut and theme toggl
   await flushPromises();
   expect(w.find(".lg-titlebar").exists()).toBe(true);
   expect(w.find(".lg-side-search").exists()).toBe(true);
-  expect(w.find('[aria-label="Account menu"]').exists()).toBe(true);
+  expect(w.find('[aria-label="Account menu"]').exists()).toBe(false);
   document.dispatchEvent(
     new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }),
   );

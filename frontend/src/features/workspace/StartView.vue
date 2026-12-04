@@ -47,7 +47,8 @@ const spaceName = computed(
 const first = computed(() => session.user?.name.split(" ")[0] ?? "");
 const greeting = computed(() => {
   const h = new Date().getHours();
-  const part = h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
+  const part =
+    h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
   return first.value ? `${part}, ${first.value}` : part;
 });
 const starters = [
@@ -190,7 +191,8 @@ async function send(p: {
                 data-test="space-picker"
                 :aria-expanded="menu"
                 @click="toggle"
-                ><Folder class="icon" />{{ spaceName }}<ChevronDown class="icon"
+                ><Folder class="icon" />{{ spaceName
+                }}<ChevronDown class="icon"
               /></Button>
             </template>
             <button

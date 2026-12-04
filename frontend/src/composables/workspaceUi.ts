@@ -19,6 +19,29 @@ const readTabs = (): string[] => {
   }
 };
 const tabs = ref(readTabs());
+export const THREAD_WIDTHS = {
+  comfortable: "760px",
+  wide: "1040px",
+  full: "100%",
+} as const;
+export type ThreadWidth = keyof typeof THREAD_WIDTHS;
+const WIDTH = "legos-thread-width";
+const readWidth = (): ThreadWidth => {
+  try {
+    const v = localStorage.getItem(WIDTH);
+    return v && v in THREAD_WIDTHS ? (v as ThreadWidth) : "comfortable";
+  } catch {
+    return "comfortable";
+  }
+};
+const threadWidth = ref<ThreadWidth>(readWidth());
+watch(threadWidth, (w) => {
+  try {
+    localStorage.setItem(WIDTH, w);
+  } catch {
+    /* Browser storage can be disabled. */
+  }
+});
 watch(
   tabs,
   (ids) => {
@@ -50,4 +73,5 @@ export const useWorkspaceUi = () => ({
   addSpaceOpen,
   addSpaceStart,
   tabs,
+  threadWidth,
 });

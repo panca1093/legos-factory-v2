@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from "vue";
-import { X } from "lucide-vue-next";
 import { useRoute, useRouter } from "vue-router";
 import { useToast } from "../../composables/useToast";
 import { useWorkspaceUi } from "../../composables/workspaceUi";
@@ -14,9 +13,11 @@ import ChatComposer from "../chats/ChatComposer.vue";
 import { chatTitle, type ChatUpload } from "../chats/chatUtils";
 import "../chats/chats.css";
 import AgentPanel from "./AgentPanel.vue";
+import ThreadMenu from "./ThreadMenu.vue";
 import AgentReply from "./AgentReply.vue";
 import HeldApproval from "./HeldApproval.vue";
-import { initial, personaColor, routeChipText, threadPath } from "./workspace";
+import { routeChipText, threadPath } from "./workspace";
+import { THREAD_WIDTHS } from "../../composables/workspaceUi";
 
 const store = useChats(),
   personas = usePersonas(),
@@ -32,9 +33,6 @@ const scroller = ref<HTMLElement>(),
 let stick = true;
 
 const chatId = computed(() => String(route.params.chatId ?? ""));
-const tabChats = computed(() =>
-  ui.tabs.value.flatMap((id) => store.chats.find((c) => c.id === id) ?? []),
-);
 watch(
   chatId,
   (id) => {
@@ -42,14 +40,6 @@ watch(
   },
   { immediate: true },
 );
-function closeTab(id: string) {
-  const open = tabChats.value;
-  const at = open.findIndex((c) => c.id === id);
-  ui.tabs.value = ui.tabs.value.filter((t) => t !== id);
-  if (id !== chatId.value) return;
-  const next = open[at + 1] ?? open[at - 1];
-  router.push(next ? threadPath(next) : "/start");
-}
 const chat = computed(() => store.chats.find((c) => c.id === chatId.value));
 const messages = computed(() => store.messages[chatId.value] ?? []);
 const busy = computed(() => !!store.busy[chatId.value]);
@@ -250,49 +240,19 @@ onMounted(() => {
 </script>
 <template>
   <div class="lg-thread-pane">
-    <section class="lg-main" aria-label="Thread">
-      <div class="lg-thread-head">
-        <h1 class="sr-only">{{ chatTitle(chat) }}</h1>
-        <nav class="lg-tabs" aria-label="Open threads">
-          <div
-            v-for="c in tabChats"
-            :key="c.id"
-            class="lg-tab"
-            :class="{ on: c.id === chatId }"
-          >
-            <RouterLink
-              :to="threadPath(c)"
-              :title="chatTitle(c)"
-              :aria-current="c.id === chatId ? 'page' : undefined"
-              ><i v-if="store.busy[c.id]" class="live" aria-hidden="true"></i
-              ><span>{{ chatTitle(c) }}</span></RouterLink
-            >
-            <button
-              type="button"
-              :aria-label="`Close ${chatTitle(c)}`"
-              @click="closeTab(c.id)"
-            >
-              <X class="icon" aria-hidden="true" />
-            </button>
-          </div>
-        </nav>
-        <span v-if="chip" class="lg-route" data-test="route-chip">
-          <span
-            class="lg-avatar sm"
-            :style="{
-              background: personaColor(routedPersona?.color ?? 'brand'),
-              width: '22px',
-              height: '22px',
-            }"
-            aria-hidden="true"
-            >{{ initial(routedPersona?.name ?? "") }}</span
-          >
-          <b>{{ routedPersona?.name }}</b>
-          <small>{{
-            chip.includes(" · ") ? chip.split(" · ").slice(1).join(" · ") : ""
-          }}</small>
-        </span>
-      </div>
+    <section
+      class="lg-main"
+      aria-label="Thread"
+      :style="{ '--thread-width': THREAD_WIDTHS[ui.threadWidth.value] }"
+    >
+      <h1 class="sr-only">{{ chatTitle(chat) }}</h1>
+      <ThreadMenu
+        :chat-id="chatId"
+        :project-id="chat?.project_id"
+        :draft-blocker="draftBlocker"
+        @remove="remove"
+        @error="toast"
+      />
       <div ref="scroller" class="lg-scroll" @scroll="scrolled">
         <div v-if="!messages.length" class="lg-center">
           <p class="lg-hint">Ask anything to get started.</p>
@@ -363,8 +323,7 @@ onMounted(() => {
       :personas="threadPersonas"
       :refresh-key="`${busy}:${messages.length}`"
       :project-id="chat?.project_id"
-      :draft-blocker="draftBlocker"
-      @remove="remove"
+      :route-why="chip"
       @error="toast"
     />
     <div role="status" aria-live="polite" class="ch-sr">{{ announce }}</div>

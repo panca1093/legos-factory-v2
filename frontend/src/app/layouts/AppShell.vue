@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { RouterView, useRoute, useRouter } from "vue-router";
-import { LogOut, Moon, PanelLeft, PanelRight, Sun } from "lucide-vue-next";
+import { Moon, PanelLeft, PanelRight, Sun } from "lucide-vue-next";
 import { inMonaco } from "./inMonaco";
-import { useSession } from "../../stores/session";
 import { useFactory } from "../../stores/factory";
 import { useChats } from "../../stores/chats";
 import { usePersonas } from "../../stores/personas";
@@ -14,21 +13,19 @@ import { GENERAL_SPACE } from "../../features/workspace/workspace";
 import AddProjectDialog from "../../features/factory/work-orders/AddProjectDialog.vue";
 import ProjectRail from "../../features/projects/ProjectRail.vue";
 import IconButton from "../../components/ui/IconButton.vue";
-import Popover from "../../components/ui/Popover.vue";
 import Toast from "../../components/ui/Toast.vue";
 import CommandPalette from "./CommandPalette.vue";
 import ShellSidebar from "./ShellSidebar.vue";
+import ThreadTabs from "../../features/workspace/ThreadTabs.vue";
 
-const session = useSession(),
-  factory = useFactory(),
+const factory = useFactory(),
   chats = useChats(),
   personas = usePersonas(),
   route = useRoute(),
   router = useRouter(),
   ui = useWorkspaceUi();
 const { theme, toggleTheme } = useTheme();
-const menuOpen = ref(false),
-  error = ref("");
+const error = ref("");
 
 const isThread = computed(() => route.name === "thread");
 const inProject = computed(() => /^\/projects\/[^/]+/.test(route.path));
@@ -47,15 +44,6 @@ const crumb = computed(() => {
     chatTitle(chat),
   ];
 });
-const initials = computed(
-  () =>
-    session.user?.name
-      .split(" ")
-      .slice(0, 2)
-      .map((n) => n[0])
-      .join("") ?? "?",
-);
-
 function shortcut(e: KeyboardEvent) {
   if (!(e.metaKey || e.ctrlKey) || inMonaco(e)) return;
   const key = e.key.toLowerCase();
@@ -89,13 +77,6 @@ onMounted(async () => {
   if (bad) error.value = (bad.reason as Error).message;
 });
 onBeforeUnmount(() => document.removeEventListener("keydown", shortcut));
-async function logout() {
-  try {
-    await session.logout();
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e);
-  }
-}
 </script>
 <template>
   <a class="skip" href="#main">Skip to content</a>
@@ -108,7 +89,11 @@ async function logout() {
         @click="ui.sideOpen.value = !ui.sideOpen.value"
         ><PanelLeft class="icon"
       /></IconButton>
-      <div class="crumb">
+      <IconButton class="lg-tb-btn" label="Switch theme" @click="toggleTheme"
+        ><Moon v-if="theme === 'light'" class="icon" /><Sun v-else class="icon"
+      /></IconButton>
+      <ThreadTabs v-if="ui.tabs.value.length" />
+      <div v-else class="crumb">
         <template v-for="(c, i) in crumb" :key="i">
           <span v-if="i" aria-hidden="true">/</span>
           <b v-if="i === crumb.length - 1">{{ c }}</b>
@@ -124,31 +109,6 @@ async function logout() {
         @click="ui.panelOpen.value = !ui.panelOpen.value"
         ><PanelRight class="icon"
       /></IconButton>
-      <IconButton class="lg-tb-btn" label="Switch theme" @click="toggleTheme"
-        ><Moon v-if="theme === 'light'" class="icon" /><Sun v-else class="icon"
-      /></IconButton>
-      <Popover v-model:open="menuOpen">
-        <template #trigger="{ toggle }">
-          <button
-            type="button"
-            class="lg-avatar sm"
-            style="border: 0; cursor: pointer"
-            aria-label="Account menu"
-            :aria-expanded="menuOpen"
-            @click="toggle"
-          >
-            {{ initials }}
-          </button>
-        </template>
-        <div class="head">
-          <strong>{{ session.user?.name }}</strong><small>{{
-            session.user?.role.toLowerCase()
-          }}</small>
-        </div>
-        <button type="button" @click="logout">
-          <LogOut class="icon" />Sign out
-        </button>
-      </Popover>
     </header>
     <div class="lg-shell" :class="{ 'no-side': !ui.sideOpen.value }">
       <template v-if="ui.sideOpen.value">

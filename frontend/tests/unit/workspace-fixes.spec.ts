@@ -8,6 +8,8 @@ import { useWorkspaceUi } from "../../src/composables/workspaceUi";
 import AgentForm from "../../src/features/workspace/AgentForm.vue";
 import AgentPanel from "../../src/features/workspace/AgentPanel.vue";
 import ThreadView from "../../src/features/workspace/ThreadView.vue";
+import ThreadMenu from "../../src/features/workspace/ThreadMenu.vue";
+import ThreadTabs from "../../src/features/workspace/ThreadTabs.vue";
 import { useChats, type Chat } from "../../src/stores/chats";
 import { useFactory } from "../../src/stores/factory";
 import { usePersonas } from "../../src/stores/personas";
@@ -170,8 +172,9 @@ describe("approvals after a reload", () => {
     });
     await r.push("/spaces/general/threads/c2");
     await flushPromises();
-    expect(w.findAll(".lg-tab")).toHaveLength(2);
-    await w.findAll(".lg-tab button")[1].trigger("click");
+    const tabs = mount(ThreadTabs, { global: { plugins: [r] } });
+    expect(tabs.findAll(".lg-tab")).toHaveLength(2);
+    await tabs.findAll(".lg-tab button")[1].trigger("click");
     await flushPromises();
     expect(useWorkspaceUi().tabs.value).toEqual(["c1"]);
     expect(r.currentRoute.value.path).toBe("/spaces/general/threads/c1");
@@ -295,25 +298,57 @@ describe("agent form", () => {
 
 describe("agent panel", () => {
   it("confirms before deleting and hides delete from viewers", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => json({ deliveries: [] })),
-    );
     useSession().user = user("OWNER") as never;
-    const w = mount(AgentPanel, {
-      props: { chatId: "c1", personas: [], refreshKey: "false:0" },
+    const w = mount(ThreadMenu, {
+      props: { chatId: "c1" },
       global: { plugins: [router()] },
+      attachTo: document.body,
     });
-    await flushPromises();
     const del = () =>
       w.findAll("button").find((b) => b.text() === "Delete thread");
+    await w.find('[data-test="thread-menu"]').trigger("click");
     await del()!.trigger("click");
     expect(w.emitted("remove")).toBeUndefined();
     await w.find('[data-test="confirm-delete"]').trigger("click");
     expect(w.emitted("remove")).toHaveLength(1);
     useSession().user = user("VIEWER") as never;
+    await w.find('[data-test="thread-menu"]').trigger("click");
     await flushPromises();
     expect(del()).toBeUndefined();
+    w.unmount();
+  });
+});
+
+describe("agent panel messages", () => {
+  it("names sender and receiver instead of raw lane ids", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        json({
+          deliveries: [
+            {
+              id: "d1",
+              kind: "question",
+              lane: "agent:persona_1:chat_1",
+              to_id: "persona_1",
+              origin: "user",
+              trust: "trusted",
+              hop: 1,
+              state: "done",
+              error: "",
+            },
+          ],
+        }),
+      ),
+    );
+    usePersonas().personas = [{ id: "persona_1", name: "Alfred" } as never];
+    const w = mount(AgentPanel, {
+      props: { chatId: "c1", personas: [], refreshKey: "x" },
+    });
+    await flushPromises();
+    const text = w.find('[data-test="mailbox"]').text();
+    expect(text).toContain("You → Alfred");
+    expect(text).not.toContain("agent:persona_1");
     w.unmount();
   });
 });
