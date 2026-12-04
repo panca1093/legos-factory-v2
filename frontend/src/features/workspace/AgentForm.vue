@@ -64,6 +64,13 @@ const valid = computed(
 );
 const allowed = computed(() => form.mcp_allow ?? []);
 const chosenSkills = computed(() => form.skills ?? []);
+const missingSkills = computed(() =>
+  skills.loaded
+    ? chosenSkills.value.filter(
+        (n) => !skills.installed.some((k) => k.name === n),
+      )
+    : [],
+);
 function toggleServer(name: string) {
   form.mcp_allow = toggleName(allowed.value, name);
 }
@@ -169,11 +176,13 @@ onMounted(() => {
       <summary>Advanced</summary>
       <div style="display: grid; gap: 12px; margin-top: 12px">
         <div>
-          <span class="lg-hint" style="font-weight: 600"
+          <span id="agent-mcp-label" class="lg-hint" style="font-weight: 600"
             >MCP servers this agent may use</span
           >
           <div
             class="lg-chips"
+            role="group"
+            aria-labelledby="agent-mcp-label"
             style="justify-content: flex-start; margin-top: 6px"
           >
             <button
@@ -200,9 +209,13 @@ onMounted(() => {
           </p>
         </div>
         <div>
-          <span class="lg-hint" style="font-weight: 600">Skills</span>
+          <span id="agent-skills-label" class="lg-hint" style="font-weight: 600"
+            >Skills</span
+          >
           <div
             class="lg-chips"
+            role="group"
+            aria-labelledby="agent-skills-label"
             style="justify-content: flex-start; margin-top: 6px"
           >
             <button
@@ -217,7 +230,20 @@ onMounted(() => {
             >
               {{ k.name }}
             </button>
-            <span v-if="!skills.installed.length" class="lg-hint"
+            <button
+              v-for="n in missingSkills"
+              :key="`missing-${n}`"
+              type="button"
+              class="lg-chipbtn on"
+              aria-pressed="true"
+              title="Not installed. Click to remove."
+              @click="form.skills = toggleName(chosenSkills, n)"
+            >
+              {{ n }} (missing)
+            </button>
+            <span
+              v-if="!skills.installed.length && !missingSkills.length"
+              class="lg-hint"
               >No skills installed. Add some in Factory settings.</span
             >
           </div>

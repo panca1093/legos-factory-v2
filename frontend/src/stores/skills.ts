@@ -5,6 +5,7 @@ import type {
   SkillPlugin,
   SkillSource,
   SkillSourceKind,
+  SkillSourceResult,
 } from "../types/workspace";
 import { unwrap } from "./personas";
 
@@ -12,14 +13,23 @@ const enc = encodeURIComponent;
 const missing = (r: PromiseSettledResult<unknown>) =>
   r.status === "rejected" &&
   r.reason instanceof ApiError &&
-  r.reason.status === 404;
+  (r.reason.status === 404 || r.reason.status === 503);
+const reason = (r: PromiseSettledResult<unknown>) =>
+  r.status === "rejected" && !missing(r)
+    ? r.reason instanceof Error
+      ? r.reason.message
+      : String(r.reason)
+    : "";
 
 export const useSkills = defineStore("skills", {
   state: () => ({
     skills: [] as Skill[],
     sources: [] as SkillSource[],
+    pluginsBySource: {} as Record<string, SkillPlugin[]>,
+    skipped: [] as string[],
     loaded: false,
     unavailable: false,
+    loadError: "",
   }),
   getters: {
     installed: (s) => s.skills.filter((k) => k.installed),
@@ -32,6 +42,7 @@ export const useSkills = defineStore("skills", {
         api.get<unknown>("/api/v1/skill-sources"),
       ]);
       this.unavailable = missing(sk) || missing(so);
+      this.loadError = reason(sk) || reason(so);
       if (sk.status === "fulfilled")
         this.skills = unwrap<Skill>(sk.value, "skills").map((k) => ({
           ...k,
@@ -40,42 +51,73 @@ export const useSkills = defineStore("skills", {
       if (so.status === "fulfilled")
         this.sources = unwrap<SkillSource>(so.value, "sources");
       this.loaded = true;
-      if (sk.status === "rejected" && !this.unavailable) throw sk.reason;
+    },
+    absorb(res: SkillSourceResult) {
+      if (res.plugins) this.pluginsBySource[res.source.id] = res.plugins;
+      this.skipped = [
+        ...(res.skipped ?? []),
+        ...(res.plugins ?? []).flatMap((p) =>
+          (p.skipped ?? []).map((x) => `${p.name}: ${x}`),
+        ),
+      ];
+      return res;
     },
     async addSource(kind: SkillSourceKind, ref: string) {
-      const res = await api.post<{
-        source: SkillSource;
-        plugins?: SkillPlugin[];
-      }>("/api/v1/skill-sources", { kind, ref });
-      await this.load();
-      const src = this.sources.find((x) => x.id === res.source.id);
-      if (src && res.plugins) src.plugins = res.plugins;
-      return {
-        source: res.source,
-        skills: this.skills.filter((k) => k.source_id === res.source.id),
-      };
+      try {
+        return this.absorb(
+          await api.post<SkillSourceResult>("/api/v1/skill-sources", {
+            kind,
+            ref,
+          }),
+        );
+      } finally {
+        await this.load();
+      }
     },
     async install(ids: string[]) {
-      for (const id of ids) await api.post(`/api/v1/skills/${enc(id)}/install`);
-      await this.load();
+      try {
+        for (const id of ids)
+          await api.post(`/api/v1/skills/${enc(id)}/install`);
+      } finally {
+        await this.load();
+      }
     },
     async uninstall(id: string) {
-      await api.post(`/api/v1/skills/${enc(id)}/uninstall`);
-      await this.load();
+      try {
+        await api.post(`/api/v1/skills/${enc(id)}/uninstall`);
+      } finally {
+        await this.load();
+      }
     },
     async installPlugin(sourceId: string, plugin: string) {
-      await api.post(
-        `/api/v1/skill-sources/${enc(sourceId)}/plugins/${enc(plugin)}/install`,
-      );
-      await this.load();
+      try {
+        return this.absorb(
+          await api.post<SkillSourceResult>(
+            `/api/v1/skill-sources/${enc(sourceId)}/plugins/${enc(plugin)}/install`,
+          ),
+        );
+      } finally {
+        await this.load();
+      }
     },
     async sync(id: string) {
-      await api.post(`/api/v1/skill-sources/${enc(id)}/sync`);
-      await this.load();
+      try {
+        return this.absorb(
+          await api.post<SkillSourceResult>(
+            `/api/v1/skill-sources/${enc(id)}/sync`,
+          ),
+        );
+      } finally {
+        await this.load();
+      }
     },
     async removeSource(id: string) {
-      await api.del(`/api/v1/skill-sources/${enc(id)}`);
-      await this.load();
+      try {
+        await api.del(`/api/v1/skill-sources/${enc(id)}`);
+        delete this.pluginsBySource[id];
+      } finally {
+        await this.load();
+      }
     },
   },
 });

@@ -19,7 +19,6 @@ const skill = (id: string, over: Partial<Skill> = {}): Skill => ({
   source_id: "src1",
   source_kind: "marketplace",
   plugin: "",
-  version: "",
   installed: false,
   orphaned: false,
   used_by: [],
@@ -30,7 +29,10 @@ const source = (over = {}) => ({
   kind: "marketplace",
   ref: "o/r",
   name: "o/r",
+  last_synced_at: null,
   last_error: "",
+  skill_count: 0,
+  installed_count: 0,
   ...over,
 });
 function stubApi(
@@ -101,6 +103,45 @@ describe("skills store", () => {
     expect(s.skills).toEqual([]);
   });
 
+  it("is unavailable on 503 and surfaces a failed source list", async () => {
+    stubApi(
+      { "GET /api/v1/skills": { skills: [] } },
+      { "GET /api/v1/skill-sources": 503 },
+    );
+    const s = useSkills();
+    await s.load();
+    expect(s.unavailable).toBe(true);
+    stubApi(
+      { "GET /api/v1/skills": { skills: [] } },
+      { "GET /api/v1/skill-sources": 500 },
+    );
+    await s.load();
+    expect(s.unavailable).toBe(false);
+    expect(s.loadError).toBe("nope");
+  });
+
+  it("keeps plugins from add responses and reloads after a failure", async () => {
+    const calls = stubApi(
+      {
+        "POST /api/v1/skill-sources": {
+          source: source(),
+          skills: [],
+          plugins: [
+            { name: "q", description: "d", skills: [], skipped: ["x"] },
+          ],
+          skipped: ["bad"],
+        },
+      },
+      { "POST /api/v1/skill-sources/src1/sync": 500 },
+    );
+    const s = useSkills();
+    await s.addSource("marketplace", "o/r");
+    expect(s.pluginsBySource.src1![0]!.name).toBe("q");
+    expect(s.skipped).toEqual(["bad", "q: x"]);
+    await expect(s.sync("src1")).rejects.toThrow();
+    expect(calls.filter((c) => c.url === "/api/v1/skills")).toHaveLength(2);
+  });
+
   it("installs by id and installs a plugin through the plugin endpoint", async () => {
     const calls = stubApi({});
     const s = useSkills();
@@ -135,12 +176,11 @@ describe("skills settings page", () => {
           skill("lint", { plugin: "quality", description: "Lints code" }),
         ],
       },
-      "GET /api/v1/skill-sources": {
-        sources: [
-          source({ plugins: [{ name: "quality", description: "QA tools" }] }),
-        ],
-      },
+      "GET /api/v1/skill-sources": { sources: [source()] },
     });
+    useSkills().pluginsBySource = {
+      src1: [{ name: "quality", description: "QA tools", skills: ["lint"] }],
+    };
     const w = mountPage();
     await flushPromises();
     await w.find('[data-plugin="quality"] button').trigger("click");
@@ -167,13 +207,12 @@ describe("skills settings page", () => {
           skill("mine", { source_id: "cc", source_kind: "claude_code" }),
         ],
       },
-      "GET /api/v1/skill-sources": {
-        sources: [
-          source({ id: "cc", kind: "claude_code", name: "Claude Code" }),
-        ],
-      },
+      "GET /api/v1/skill-sources": { sources: [] },
       "POST /api/v1/skill-sources": {
         source: source({ id: "cc", name: "Claude Code", kind: "claude_code" }),
+        skills: [
+          skill("mine", { source_id: "cc", source_kind: "claude_code" }),
+        ],
       },
     });
     const w = mountPage();
@@ -191,6 +230,100 @@ describe("skills settings page", () => {
     ).click();
     await flushPromises();
     expect(posts(calls)).toContain("/api/v1/skills/mine/install");
+    w.unmount();
+  });
+
+  const gitRoutes = {
+    "GET /api/v1/skills": { skills: [] },
+    "GET /api/v1/skill-sources": { sources: [] },
+    "POST /api/v1/skill-sources": {
+      source: source({ id: "g", kind: "git", ref: "o/g", name: "o/g" }),
+      skills: [skill("gs", { source_id: "g", source_kind: "git" })],
+      skipped: ["broken dir"],
+    },
+  };
+  async function importGit(w: ReturnType<typeof mountPage>) {
+    await w.find('input[aria-label^="Git repository"]').setValue("o/g");
+    await w.findAll("form").at(-1)!.trigger("submit");
+    await flushPromises();
+  }
+
+  it("confirms a git import before installing and shows what was skipped", async () => {
+    const calls = stubApi(gitRoutes);
+    const w = mountPage();
+    await flushPromises();
+    await importGit(w);
+    expect(posts(calls)).toEqual(["/api/v1/skill-sources"]);
+    expect(document.body.textContent).toContain("gs does things");
+    expect(w.text()).toContain("broken dir");
+    (
+      document.querySelector('[data-test="confirm-install"]') as HTMLElement
+    ).click();
+    await flushPromises();
+    expect(posts(calls)).toContain("/api/v1/skills/gs/install");
+    w.unmount();
+  });
+
+  it("installs nothing when the confirm is cancelled", async () => {
+    const calls = stubApi(gitRoutes);
+    const w = mountPage();
+    await flushPromises();
+    await importGit(w);
+    const cancel = [...document.querySelectorAll("button")].find(
+      (b) => b.textContent === "Cancel",
+    ) as HTMLElement;
+    cancel.click();
+    await flushPromises();
+    expect(posts(calls)).toEqual(["/api/v1/skill-sources"]);
+    w.unmount();
+  });
+
+  it("shows a rejected import in the alert next to the add form", async () => {
+    stubApi(gitRoutes, { "POST /api/v1/skill-sources": 400 });
+    const w = mountPage();
+    await flushPromises();
+    await importGit(w);
+    expect(w.find('[data-test="add-error"]').text()).toBe("nope");
+    w.unmount();
+  });
+
+  it("syncs an existing source instead of adding it again", async () => {
+    const calls = stubApi({
+      ...gitRoutes,
+      "GET /api/v1/skill-sources": {
+        sources: [source({ id: "g", kind: "git", ref: "o/g", name: "o/g" })],
+      },
+      "POST /api/v1/skill-sources/g/sync":
+        gitRoutes["POST /api/v1/skill-sources"],
+    });
+    const w = mountPage();
+    await flushPromises();
+    await importGit(w);
+    expect(posts(calls)).toEqual(["/api/v1/skill-sources/g/sync"]);
+    expect(document.body.textContent).toContain("gs does things");
+    w.unmount();
+  });
+
+  it("warns before uninstalling a skill agents use", async () => {
+    const calls = stubApi({
+      "GET /api/v1/skills": {
+        skills: [skill("a", { installed: true, used_by: ["Kai", "Mo"] })],
+      },
+      "GET /api/v1/skill-sources": { sources: [source()] },
+    });
+    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+    vi.stubGlobal("confirm", confirm);
+    const w = mountPage();
+    await flushPromises();
+    const btn = w.find('button[aria-label="Uninstall a"]');
+    await btn.trigger("click");
+    expect(confirm).toHaveBeenCalledWith(
+      "Used by Kai, Mo. They lose this skill.",
+    );
+    expect(posts(calls)).toEqual([]);
+    await btn.trigger("click");
+    await flushPromises();
+    expect(posts(calls)).toEqual(["/api/v1/skills/a/uninstall"]);
     w.unmount();
   });
 
@@ -247,42 +380,138 @@ describe("agent form skills and servers", () => {
   });
 });
 
+describe("agent form missing skills", () => {
+  it("shows a chosen but uninstalled skill as missing and lets it be removed", async () => {
+    stubApi({
+      "GET /api/v1/skills": { skills: [skill("a", { installed: true })] },
+      "GET /api/v1/mcp-servers": { servers: [] },
+    });
+    const w = mount(AgentForm, {
+      props: {
+        initial: {
+          name: "Kai",
+          color: "brand",
+          soul: "s",
+          harness: "claude",
+          model: "",
+          permission: "edits",
+          mcp_allow: [],
+          skills: ["gone"],
+        },
+        submitLabel: (n: string) => `Create ${n}`,
+      },
+    });
+    await flushPromises();
+    const chip = w
+      .findAll(".lg-chipbtn")
+      .find((b) => b.text() === "gone (missing)")!;
+    await chip.trigger("click");
+    await w.find("form").trigger("submit");
+    expect(w.emitted("submit")![0]![0]).toMatchObject({ skills: [] });
+  });
+});
+
 describe("MCP agents allowed", () => {
-  it("patches the persona with the server added or removed, keeping other entries", async () => {
+  const server = {
+    id: "s1",
+    name: "github",
+    transport: "http",
+    url: "u",
+    args: [],
+    roles: [],
+    tools: [],
+    secret_keys: [],
+    status: "active",
+    auth: "none",
+  } as unknown as McpServer;
+  function setup(personaList: Persona[], confirm = true) {
     const calls = stubApi({
       "PATCH /api/v1/personas/p1": { persona: persona("p1") },
+      "PATCH /api/v1/personas/p2": { persona: persona("p2") },
     });
+    const ask = vi.fn().mockReturnValue(confirm);
+    vi.stubGlobal("confirm", ask);
     const personas = usePersonas();
     personas.loaded = true;
-    personas.personas = [
-      persona("p1", { mcp_allow: ["jira", "mcp__github__list"] }),
-      persona("p2", { mcp_allow: ["github", "jira"] }),
-    ];
-    const server = {
-      id: "s1",
-      name: "github",
-      transport: "http",
-      url: "u",
-      args: [],
-      roles: [],
-      tools: [],
-      secret_keys: [],
-      status: "active",
-      auth: "none",
-    } as unknown as McpServer;
-    const w = mount(McpServerRow, { props: { server, canManage: true } });
+    personas.personas = personaList;
+    const w = mount(McpServerRow, {
+      props: { server, canManage: true, serverNames: ["github", "jira"] },
+    });
+    const patches = () => calls.filter((c) => c.method === "PATCH");
+    return { w, ask, patches, calls };
+  }
+
+  it("adds or removes the server, keeping other entries", async () => {
+    const { w, patches } = setup([
+      persona("p1", { mcp_allow: ["jira"] }),
+      persona("p2", { mcp_allow: ["github", "jira", "mcp__jira__x"] }),
+    ]);
     await w.find('[data-test="mcp-agent-p1"]').trigger("click");
     await flushPromises();
     await w.find('[data-test="mcp-agent-p2"]').trigger("click");
     await flushPromises();
-    const patches = calls.filter((c) => c.method === "PATCH");
-    expect(patches[0]).toMatchObject({
-      url: "/api/v1/personas/p1",
-      body: { mcp_allow: ["jira", "mcp__github__list", "github"] },
+    expect(patches()[0]!.body).toEqual({ mcp_allow: ["jira", "github"] });
+    expect(patches()[1]!.body).toEqual({ mcp_allow: ["jira", "mcp__jira__x"] });
+  });
+
+  it("shows an agent with no entries as on and turning it off allows all other servers", async () => {
+    const { w, ask, patches } = setup([persona("p1")]);
+    const chip = w.find('[data-test="mcp-agent-p1"]');
+    expect(chip.attributes("aria-pressed")).toBe("true");
+    await chip.trigger("click");
+    await flushPromises();
+    expect(ask).toHaveBeenCalledWith(
+      "p1 can use every server now. Allow all except github?",
+    );
+    expect(patches()[0]!.body).toEqual({ mcp_allow: ["jira"] });
+  });
+
+  it("changes nothing when the confirm is declined", async () => {
+    const { w, patches } = setup([persona("p1")], false);
+    await w.find('[data-test="mcp-agent-p1"]').trigger("click");
+    await flushPromises();
+    expect(patches()).toEqual([]);
+  });
+
+  it("shows tool-only entries as partial and asks before widening to the whole server", async () => {
+    const { w, ask, patches } = setup([
+      persona("p1", { mcp_allow: ["jira", "mcp__github__list"] }),
+    ]);
+    const p1 = w.find('[data-test="mcp-agent-p1"]');
+    expect(p1.attributes("data-access")).toBe("partial");
+    expect(p1.attributes("aria-pressed")).toBe("mixed");
+    await p1.trigger("click");
+    await flushPromises();
+    expect(ask).toHaveBeenCalledOnce();
+    expect(patches()[0]!.body).toEqual({ mcp_allow: ["jira", "github"] });
+  });
+
+  it("turning off removes the server and every tool entry of it", async () => {
+    const { w, patches } = setup([
+      persona("p1", {
+        mcp_allow: ["jira", "github", "mcp__github__list", "mcp__jira__x"],
+      }),
+    ]);
+    await w.find('[data-test="mcp-agent-p1"]').trigger("click");
+    await flushPromises();
+    expect(patches()[0]!.body).toEqual({
+      mcp_allow: ["jira", "mcp__jira__x"],
     });
-    expect(patches[1]).toMatchObject({
-      url: "/api/v1/personas/p2",
-      body: { mcp_allow: ["jira"] },
-    });
+  });
+
+  it("falls back to the other servers when removing leaves nothing", async () => {
+    const { w, patches } = setup([persona("p1", { mcp_allow: ["github"] })]);
+    await w.find('[data-test="mcp-agent-p1"]').trigger("click");
+    await flushPromises();
+    expect(patches()[0]!.body).toEqual({ mcp_allow: ["jira"] });
+  });
+
+  it("disables an agent's chip while its patch runs", async () => {
+    const { w } = setup([persona("p1", { mcp_allow: ["jira"] })]);
+    usePersonas().pending.p1 = true;
+    await flushPromises();
+    expect(
+      w.find('[data-test="mcp-agent-p1"]').attributes("disabled"),
+    ).toBeDefined();
   });
 });

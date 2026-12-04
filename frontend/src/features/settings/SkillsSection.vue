@@ -13,6 +13,7 @@ const skills = useSkills(),
   route = useRoute(),
   router = useRouter();
 const error = ref(""),
+  addError = ref(""),
   busy = ref(false);
 const market = ref(""),
   git = ref(""),
@@ -26,13 +27,14 @@ const pending = ref<{
 const canWrite = computed(() => session.canWrite);
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-async function act(fn: () => Promise<unknown>) {
+async function act(fn: () => Promise<unknown>, field = error) {
   busy.value = true;
   error.value = "";
+  addError.value = "";
   try {
     await fn();
   } catch (e) {
-    error.value = message(e);
+    field.value = message(e);
   } finally {
     busy.value = false;
   }
@@ -55,24 +57,33 @@ function installSkill(k: Skill) {
   if (trusted(k.source_kind)) return act(() => skills.install([k.id]));
   askInstall(k.name, [k], () => skills.install([k.id]));
 }
+function uninstall(k: Skill) {
+  if (
+    k.used_by.length &&
+    !window.confirm(`Used by ${k.used_by.join(", ")}. They lose this skill.`)
+  )
+    return;
+  void act(() => skills.uninstall(k.id));
+}
 const pluginsOf = (s: SkillSource) => {
+  const meta = skills.pluginsBySource[s.id] ?? [];
   const names = [
-    ...new Set(
-      skills.skills
+    ...new Set([
+      ...meta.map((p) => p.name),
+      ...skills.skills
         .filter((k) => k.source_id === s.id && k.plugin)
         .map((k) => k.plugin),
-    ),
+    ]),
   ];
   return names.map((name) => {
     const own = skills.skills.filter(
       (k) => k.source_id === s.id && k.plugin === name,
     );
-    const meta = s.plugins?.find((p) => p.name === name);
     return {
       name,
-      description: meta?.description ?? "",
+      description: meta.find((p) => p.name === name)?.description ?? "",
       skills: own,
-      installed: own.every((k) => k.installed),
+      installed: own.length > 0 && own.every((k) => k.installed),
     };
   });
 };
@@ -90,41 +101,46 @@ async function addSource(
   ref: string,
 ) {
   await act(async () => {
-    const res = await skills.addSource(kind, ref);
+    const dup = skills.sources.find(
+      (s) => s.kind === kind && (kind === "claude_code" || s.ref === ref),
+    );
+    const res = dup
+      ? await skills.sync(dup.id)
+      : await skills.addSource(kind, ref);
     const fresh = res.skills.filter((k) => !k.installed);
     if (kind === "marketplace" || !fresh.length) return;
     const run = () => skills.install(fresh.map((k) => k.id));
     if (kind === "folder") await run();
     else askInstall(res.source.name || kind, fresh, run);
-  });
+  }, addError);
 }
 async function addMarketplace() {
   const ref = market.value.trim();
   if (!ref) return;
   await addSource("marketplace", ref);
-  if (!error.value) market.value = "";
+  if (!addError.value) market.value = "";
 }
 async function addGit() {
   const ref = git.value.trim();
   if (!ref) return;
   await addSource("git", ref);
-  if (!error.value) git.value = "";
+  if (!addError.value) git.value = "";
 }
 async function importFolder() {
   const ref = folder.value.trim();
   if (!ref) return;
   await addSource("folder", ref);
-  if (!error.value) folder.value = "";
+  if (!addError.value) folder.value = "";
 }
 async function browse() {
-  error.value = "";
+  addError.value = "";
   try {
     const res = await api.post<{ path?: string; cancelled?: boolean }>(
       "/api/v1/local/pick-folder",
     );
     if (!res.cancelled && res.path) folder.value = res.path;
   } catch (e) {
-    error.value =
+    addError.value =
       e instanceof ApiError && e.status === 501
         ? "This install cannot open a folder picker. Paste the path instead."
         : message(e);
@@ -149,7 +165,12 @@ onMounted(async () => {
 });
 </script>
 <template>
-  <p v-if="error" class="notice" role="alert">{{ error }}</p>
+  <p v-if="error || skills.loadError" class="notice" role="alert">
+    {{ error || skills.loadError }}
+  </p>
+  <p v-if="skills.skipped.length" class="lg-hint" data-test="skills-skipped">
+    Skipped: {{ skills.skipped.join("; ") }}
+  </p>
   <div v-if="skills.unavailable" class="lg-set-group">
     <h2>Skills</h2>
     <p class="lg-hint" data-test="skills-unavailable">
@@ -179,7 +200,7 @@ onMounted(async () => {
             small
             :disabled="busy"
             :aria-label="`Uninstall ${k.name}`"
-            @click="act(() => skills.uninstall(k.id))"
+            @click="uninstall(k)"
             >Uninstall</Button
           >
         </div>
@@ -277,6 +298,9 @@ onMounted(async () => {
 
     <div v-if="canWrite" class="lg-set-group">
       <h2>Add skills</h2>
+      <p v-if="addError" class="form-error" role="alert" data-test="add-error">
+        {{ addError }}
+      </p>
       <div class="lg-set-list">
         <form class="lg-set-row" @submit.prevent="addMarketplace">
           <div class="txt">

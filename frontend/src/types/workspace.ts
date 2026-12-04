@@ -27,11 +27,7 @@ export type PersonaDraft = Pick<
   >;
 
 export type SkillSourceKind =
-  | "builtin"
-  | "folder"
-  | "git"
-  | "marketplace"
-  | "claude_code";
+  "builtin" | "folder" | "git" | "marketplace" | "claude_code";
 
 export interface Skill {
   id: string;
@@ -40,7 +36,6 @@ export interface Skill {
   source_id: string;
   source_kind: SkillSourceKind;
   plugin: string;
-  version: string;
   installed: boolean;
   orphaned: boolean;
   used_by: string[];
@@ -49,9 +44,8 @@ export interface Skill {
 export interface SkillPlugin {
   name: string;
   description: string;
-  version: string;
   skills: string[];
-  installed: boolean;
+  skipped?: string[];
 }
 
 export interface SkillSource {
@@ -59,9 +53,17 @@ export interface SkillSource {
   kind: SkillSourceKind;
   ref: string;
   name: string;
-  last_synced_at?: string | number | null;
+  last_synced_at: string | null;
   last_error: string;
+  skill_count: number;
+  installed_count: number;
+}
+
+export interface SkillSourceResult {
+  source: SkillSource;
+  skills: Skill[];
   plugins?: SkillPlugin[];
+  skipped?: string[];
 }
 
 export interface Template {
