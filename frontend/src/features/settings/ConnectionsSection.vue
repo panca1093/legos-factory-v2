@@ -84,7 +84,7 @@ async function mcpAdded() {
               ? "MCP servers"
               : view === "integrations"
                 ? "Git and work tools"
-                : "Connections"
+                : "Integrations"
           }}
         </h2>
         <p v-if="showIntegrations">

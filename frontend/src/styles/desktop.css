@@ -1,5 +1,8 @@
 .lg-titlebar { display: flex; align-items: center; gap: var(--space-2); padding-right: var(--space-3); border-bottom: 1px solid var(--line); background: var(--canvas); user-select: none; }
-.lg-app .lg-titlebar.native { padding-left: 84px; }
+.lg-app .lg-titlebar { padding-left: 0; }
+.lg-tb-lead { display: flex; align-items: center; flex: none; align-self: stretch; padding: 0 var(--space-2) 0 var(--space-3); }
+.lg-titlebar.native .lg-tb-lead { padding-left: 84px; }
+.lg-tb-lead.side { box-sizing: border-box; width: 256px; border-right: 1px solid var(--line); }
 .lg-titlebar .crumb { flex: 1; min-width: 0; display: flex; justify-content: center; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); white-space: nowrap; }
 .lg-titlebar .crumb b { color: var(--ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
 .lg-tb-btn { width: 32px; height: 32px; border: 0; border-radius: var(--radius-md); background: none; display: grid; place-items: center; color: var(--muted); position: relative; transition: background var(--dur-fast), color var(--dur-fast); }
@@ -37,7 +40,7 @@
 .lg-side-foot { margin-top: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; padding-top: var(--space-3); border-top: 1px solid var(--line); }
 .lg-main { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; }
 .lg-thread-head { display: flex; align-items: center; gap: var(--space-3); min-width: 0; padding: 6px var(--space-4); border-bottom: 1px solid var(--line); }
-.lg-titlebar .lg-tabs { margin-left: var(--space-2); }
+.lg-titlebar .lg-tabs { align-self: stretch; align-items: center; padding-left: var(--space-2); }
 .lg-tabs { display: flex; gap: 2px; flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .lg-tab { display: flex; align-items: center; flex: 0 1 200px; min-width: 90px; height: 30px; border-radius: var(--radius-md); color: var(--muted); font-size: 13px; }
 .lg-tab:hover { background: var(--surface-2); color: var(--ink); }
@@ -119,3 +122,6 @@
 .lg-think .body { margin-top: 8px; padding: 10px 12px; border-radius: var(--radius-md); background: var(--surface-2); color: var(--muted); font-size: 13px; line-height: 20px; }
 .lg-worklog .steps { display: grid; gap: 6px; margin-top: 8px; }
 .lg-diffstat { font: 600 12px var(--font-mono); }
+.lg-side-icons { display: flex; gap: 2px; }
+.lg-side-icons .lg-tb-btn { color: var(--muted); }
+.lg-settings-wrap .lg-titlebar.native { padding-left: 84px; }

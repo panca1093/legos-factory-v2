@@ -265,7 +265,7 @@ describe("sidebar", () => {
     w.unmount();
   });
 
-  it("orders Search, Tasks, Agents, Spaces, Factory", async () => {
+  it("orders Search, Tasks, Agents, Spaces, then settings and theme icons", async () => {
     const w = await mountSidebar();
     const order = w
       .findAll(".lg-side-search, .lg-side-nav, .lg-side-label")
@@ -275,7 +275,12 @@ describe("sidebar", () => {
           .replace(/\s*(soon|⌘.*)$/, "")
           .trim(),
       );
-    expect(order).toEqual(["Search", "Tasks", "Agents", "Spaces", "Factory"]);
+    expect(order).toEqual(["Search", "Tasks", "Agents", "Spaces"]);
+    expect(
+      w
+        .findAll(".lg-side-icons [aria-label]")
+        .map((e) => e.attributes("aria-label")),
+    ).toEqual(["Settings", "Switch theme"]);
     expect(w.find(".lg-side-nav .soon").text()).toBe("soon");
     expect(w.find('a[href="/agents/new"]').exists()).toBe(true);
     expect(w.find('a[href="/agents/a"]').text()).toContain("Kai");

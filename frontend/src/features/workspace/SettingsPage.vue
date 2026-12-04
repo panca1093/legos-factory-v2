@@ -11,6 +11,7 @@ import AgentsSection from "../settings/AgentsSection.vue";
 import ConnectionsSection from "../settings/ConnectionsSection.vue";
 import SkillsSection from "../settings/SkillsSection.vue";
 import "../settings/settings.css";
+import { dragWindow, nativeBridge } from "../../app/layouts/windowDrag";
 import { permissionLabel } from "./workspace";
 
 const factory = useFactory(),
@@ -49,14 +50,17 @@ const READ_ONLY_SHELL = [
 ];
 const nav = [
   { group: "Agents", id: "agents", label: "Agents" },
-  { group: "Agents", id: "harnesses", label: "Harnesses and accounts" },
-  { group: "Connections", id: "mcp", label: "MCP servers" },
-  { group: "Connections", id: "integrations", label: "Git and work tools" },
-  { group: "Connections", id: "skills", label: "Skills" },
-  { group: "Knowledge", id: "memory", label: "Memory" },
-  { group: "Safety", id: "permissions", label: "Permissions" },
+  { group: "Agents", id: "skills", label: "Skills" },
+  { group: "Agents", id: "harnesses", label: "Accounts" },
+  { group: "Workspace", id: "integrations", label: "Integrations" },
+  { group: "Workspace", id: "memory", label: "Memory" },
+  { group: "Workspace", id: "permissions", label: "Permissions" },
 ];
-const page = computed(() => String(route.params.page || "agents"));
+// MCP OAuth callbacks still land on /settings/mcp, which now lives inside Integrations.
+const page = computed(() => {
+  const p = String(route.params.page || "agents");
+  return p === "mcp" ? "integrations" : p;
+});
 const shown = computed(() => {
   const q = query.value.trim().toLowerCase();
   return q
@@ -97,12 +101,16 @@ onMounted(async () => {
 </script>
 <template>
   <div class="lg lg-settings-wrap">
-    <header class="lg-titlebar">
+    <header
+      class="lg-titlebar"
+      :class="{ native: !!nativeBridge }"
+      @mousedown="dragWindow"
+    >
       <RouterLink to="/" class="lg-btn ghost small"
         ><ArrowLeft class="icon" aria-hidden="true" />Back to app</RouterLink
       >
       <div class="crumb">
-        <b>Factory</b><span aria-hidden="true">/</span><span>{{ title }}</span>
+        <b>Settings</b><span aria-hidden="true">/</span><span>{{ title }}</span>
       </div>
     </header>
     <div class="lg-settings">
@@ -223,9 +231,7 @@ onMounted(async () => {
           </template>
 
           <ConnectionsSection
-            v-else-if="page === 'mcp' || page === 'integrations'"
-            :key="page"
-            :view="page"
+            v-else-if="page === 'integrations'"
             :credentials-configured="runtime?.credentials_configured ?? true"
           />
 

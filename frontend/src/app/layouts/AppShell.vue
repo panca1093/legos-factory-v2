@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { RouterView, useRoute, useRouter } from "vue-router";
-import { Moon, PanelLeft, PanelRight, Sun } from "lucide-vue-next";
+import { PanelLeft, PanelRight } from "lucide-vue-next";
 import { inMonaco } from "./inMonaco";
 import { useFactory } from "../../stores/factory";
 import { useChats } from "../../stores/chats";
@@ -16,6 +16,7 @@ import IconButton from "../../components/ui/IconButton.vue";
 import Toast from "../../components/ui/Toast.vue";
 import CommandPalette from "./CommandPalette.vue";
 import ShellSidebar from "./ShellSidebar.vue";
+import { dragWindow, nativeBridge } from "./windowDrag";
 import ThreadTabs from "../../features/workspace/ThreadTabs.vue";
 
 const factory = useFactory(),
@@ -24,17 +25,7 @@ const factory = useFactory(),
   route = useRoute(),
   router = useRouter(),
   ui = useWorkspaceUi();
-const { theme, toggleTheme } = useTheme();
-type Bridge = { postMessage: (m: string) => void };
-const bridge = (
-  window as unknown as { webkit?: { messageHandlers?: { external?: Bridge } } }
-).webkit?.messageHandlers?.external;
-// The desktop window hides its title bar, so empty titlebar space drags the window.
-function dragWindow(e: MouseEvent) {
-  if (!bridge || e.button !== 0) return;
-  if ((e.target as Element).closest("button, a, input, [role=tab]")) return;
-  bridge.postMessage(e.detail === 2 ? "wails:drag:doubleclick" : "wails:drag");
-}
+useTheme();
 const error = ref("");
 
 const isThread = computed(() => route.name === "thread");
@@ -93,19 +84,18 @@ onBeforeUnmount(() => document.removeEventListener("keydown", shortcut));
   <div class="lg-app">
     <header
       class="lg-titlebar"
-      :class="{ native: !!bridge }"
+      :class="{ native: !!nativeBridge }"
       @mousedown="dragWindow"
     >
-      <IconButton
-        class="lg-tb-btn"
-        :label="ui.sideOpen.value ? 'Hide sidebar' : 'Show sidebar'"
-        :aria-pressed="ui.sideOpen.value"
-        @click="ui.sideOpen.value = !ui.sideOpen.value"
-        ><PanelLeft class="icon"
-      /></IconButton>
-      <IconButton class="lg-tb-btn" label="Switch theme" @click="toggleTheme"
-        ><Moon v-if="theme === 'light'" class="icon" /><Sun v-else class="icon"
-      /></IconButton>
+      <div class="lg-tb-lead" :class="{ side: ui.sideOpen.value }">
+        <IconButton
+          class="lg-tb-btn"
+          :label="ui.sideOpen.value ? 'Hide sidebar' : 'Show sidebar'"
+          :aria-pressed="ui.sideOpen.value"
+          @click="ui.sideOpen.value = !ui.sideOpen.value"
+          ><PanelLeft class="icon"
+        /></IconButton>
+      </div>
       <ThreadTabs v-if="ui.tabs.value.length" />
       <div v-else class="crumb">
         <template v-for="(c, i) in crumb" :key="i">

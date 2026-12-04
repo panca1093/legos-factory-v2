@@ -4,12 +4,15 @@ import { RouterLink, useRoute } from "vue-router";
 import {
   ChevronRight,
   Folder,
+  Moon,
   ListChecks,
   MessageSquarePlus,
   Plus,
   Search,
   Settings,
+  Sun,
 } from "lucide-vue-next";
+import { useTheme } from "../../composables/useTheme";
 import { useChats, type Chat } from "../../stores/chats";
 import { useFactory } from "../../stores/factory";
 import { usePersonas } from "../../stores/personas";
@@ -85,6 +88,7 @@ function statusLabel(p: { id: string; status: string }) {
   }
   return p.status === "ready" ? "Ready" : p.status;
 }
+const { theme, toggleTheme } = useTheme();
 </script>
 <template>
   <aside class="lg-side" aria-label="Workspace">
@@ -219,11 +223,29 @@ function statusLabel(p: { id: string; status: string }) {
     </div>
 
     <div class="lg-side-foot">
-      <RouterLink to="/settings" class="lg-side-nav" active-class="on"
-        ><Settings class="icon" aria-hidden="true" />Factory<span class="lg-kbd"
-          ><kbd>⌘</kbd><kbd>,</kbd></span
-        ></RouterLink
-      >
+      <div class="lg-side-icons">
+        <RouterLink
+          to="/settings"
+          class="lg-tb-btn"
+          active-class="on"
+          aria-label="Settings"
+          title="Settings (⌘,)"
+          ><Settings class="icon" aria-hidden="true"
+        /></RouterLink>
+        <button
+          type="button"
+          class="lg-tb-btn"
+          aria-label="Switch theme"
+          :title="theme === 'light' ? 'Dark theme' : 'Light theme'"
+          @click="toggleTheme"
+        >
+          <Moon v-if="theme === 'light'" class="icon" aria-hidden="true" /><Sun
+            v-else
+            class="icon"
+            aria-hidden="true"
+          />
+        </button>
+      </div>
       <UsageCard />
     </div>
   </aside>
