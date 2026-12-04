@@ -16,6 +16,11 @@ export const permissionLabel: Record<PermissionLevel, string> = {
   ask: "Ask first",
 };
 
+export const toggleName = (list: string[] | undefined, name: string) =>
+  (list ?? []).includes(name)
+    ? (list ?? []).filter((n) => n !== name)
+    : [...(list ?? []), name];
+
 const REASON: Record<RouteReason, string> = {
   picked: "you picked",
   thread: "continuing this thread",

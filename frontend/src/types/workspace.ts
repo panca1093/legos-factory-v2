@@ -26,6 +26,44 @@ export type PersonaDraft = Pick<
     Pick<Persona, "template" | "mcp_allow" | "skills">
   >;
 
+export type SkillSourceKind =
+  | "builtin"
+  | "folder"
+  | "git"
+  | "marketplace"
+  | "claude_code";
+
+export interface Skill {
+  id: string;
+  name: string;
+  description: string;
+  source_id: string;
+  source_kind: SkillSourceKind;
+  plugin: string;
+  version: string;
+  installed: boolean;
+  orphaned: boolean;
+  used_by: string[];
+}
+
+export interface SkillPlugin {
+  name: string;
+  description: string;
+  version: string;
+  skills: string[];
+  installed: boolean;
+}
+
+export interface SkillSource {
+  id: string;
+  kind: SkillSourceKind;
+  ref: string;
+  name: string;
+  last_synced_at?: string | number | null;
+  last_error: string;
+  plugins?: SkillPlugin[];
+}
+
 export interface Template {
   id: string;
   name: string;

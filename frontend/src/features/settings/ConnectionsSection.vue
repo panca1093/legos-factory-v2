@@ -125,6 +125,10 @@ async function mcpAdded() {
         MCP servers
         <span class="count">Extra tools for agents, admin only</span>
       </h3>
+      <p class="help">
+        Agents reach these through Legos. Every write asks according to the
+        agent's permission level.
+      </p>
       <McpAddForm
         v-if="addingMcp"
         @added="mcpAdded"

@@ -3,9 +3,10 @@ import { computed, onMounted, reactive, ref, watch } from "vue";
 import Button from "../../components/ui/Button.vue";
 import { useChats } from "../../stores/chats";
 import { unwrap, usePersonas } from "../../stores/personas";
+import { useSkills } from "../../stores/skills";
 import { api, type McpServer } from "../../types/api";
 import type { PermissionLevel, PersonaDraft } from "../../types/workspace";
-import { permissionLabel } from "./workspace";
+import { permissionLabel, toggleName } from "./workspace";
 
 const props = defineProps<{
   initial: PersonaDraft;
@@ -16,7 +17,8 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ submit: [draft: PersonaDraft] }>();
 const personas = usePersonas(),
-  chats = useChats();
+  chats = useChats(),
+  skills = useSkills();
 const form = reactive<PersonaDraft>({ ...props.initial });
 const servers = ref<McpServer[]>([]);
 const levels = Object.keys(permissionLabel) as PermissionLevel[];
@@ -61,16 +63,16 @@ const valid = computed(
     !!form.harness,
 );
 const allowed = computed(() => form.mcp_allow ?? []);
+const chosenSkills = computed(() => form.skills ?? []);
 function toggleServer(name: string) {
-  form.mcp_allow = allowed.value.includes(name)
-    ? allowed.value.filter((n) => n !== name)
-    : [...allowed.value, name];
+  form.mcp_allow = toggleName(allowed.value, name);
 }
 function submit() {
   if (valid.value) emit("submit", { ...form, name: form.name.trim() });
 }
 onMounted(() => {
   void chats.loadModels().catch(() => undefined);
+  if (!skills.loaded) void skills.load().catch(() => undefined);
   api
     .get<unknown>("/api/v1/mcp-servers")
     .then((r) => (servers.value = unwrap<McpServer>(r, "servers")))
@@ -189,10 +191,36 @@ onMounted(() => {
               >No MCP servers connected.</span
             >
           </div>
+          <p v-if="servers.length" class="lg-hint">
+            {{
+              allowed.length
+                ? "Only the selected servers."
+                : "None selected: this agent can use every server."
+            }}
+          </p>
         </div>
         <div>
           <span class="lg-hint" style="font-weight: 600">Skills</span>
-          <p class="lg-hint">None yet. Skills arrive in a later release.</p>
+          <div
+            class="lg-chips"
+            style="justify-content: flex-start; margin-top: 6px"
+          >
+            <button
+              v-for="k in skills.installed"
+              :key="k.id"
+              type="button"
+              class="lg-chipbtn"
+              :class="{ on: chosenSkills.includes(k.name) }"
+              :aria-pressed="chosenSkills.includes(k.name)"
+              :title="k.description"
+              @click="form.skills = toggleName(chosenSkills, k.name)"
+            >
+              {{ k.name }}
+            </button>
+            <span v-if="!skills.installed.length" class="lg-hint"
+              >No skills installed. Add some in Factory settings.</span
+            >
+          </div>
         </div>
       </div>
     </details>

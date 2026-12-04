@@ -3,10 +3,15 @@ import { toneOf } from "./tone";
 import { computed, reactive, ref } from "vue";
 import { MoreHorizontal } from "lucide-vue-next";
 import Popover from "../../components/ui/Popover.vue";
+import { usePersonas } from "../../stores/personas";
 import { api, MCP_ROLES, type McpServer } from "../../types/api";
+import type { Persona } from "../../types/workspace";
+import { toggleName } from "../workspace/workspace";
 
 const props = defineProps<{ server: McpServer; canManage: boolean }>();
 const emit = defineEmits<{ changed: [] }>();
+const personas = usePersonas();
+if (!personas.loaded) void personas.load();
 
 const open = ref(false),
   editing = ref(false),
@@ -136,6 +141,12 @@ async function saveEdit() {
   await run(() => api.patch(base.value, patch));
   if (!error.value) editing.value = false;
 }
+const toggleAgent = (p: Persona) =>
+  run(() =>
+    personas.update(p.id, {
+      mcp_allow: toggleName(p.mcp_allow, props.server.name),
+    }),
+  );
 const toolKind = (t: McpServer["tools"][number]) =>
   t.unusable ? "Unusable" : t.read_only ? "Read-only" : "Writing";
 const canEnable = (t: McpServer["tools"][number]) => !t.unusable;
@@ -246,6 +257,29 @@ function whyLocked(t: McpServer["tools"][number]) {
       <button v-else class="btn small" @click="open = !open">
         {{ open ? "Hide tools" : "Tools and roles" }}
       </button>
+    </div>
+
+    <div v-if="personas.personas.length" style="flex-basis: 100%">
+      <span class="form-label">Agents allowed</span>
+      <div
+        class="lg-chips"
+        style="justify-content: flex-start; margin-top: 6px"
+      >
+        <button
+          v-for="p in personas.personas"
+          :key="p.id"
+          type="button"
+          class="lg-chipbtn"
+          :class="{ on: p.mcp_allow.includes(server.name) }"
+          :aria-pressed="p.mcp_allow.includes(server.name)"
+          :disabled="!canManage || busy"
+          :data-test="`mcp-agent-${p.name}`"
+          @click="toggleAgent(p)"
+        >
+          {{ p.name }}
+        </button>
+      </div>
+      <p class="help">An agent with none selected can use every server.</p>
     </div>
 
     <form

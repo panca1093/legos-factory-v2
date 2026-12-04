@@ -42,6 +42,16 @@ const items = computed<Item[]>(() => [
   },
   { group: "Actions", label: "New thread", run: go("/start") },
   { group: "Actions", label: "Open Factory settings", run: go("/settings") },
+  {
+    group: "Actions",
+    label: "Add a skill marketplace",
+    run: go("/settings/skills?add=marketplace"),
+  },
+  {
+    group: "Actions",
+    label: "Import skills from Claude Code",
+    run: go("/settings/skills?add=claude_code"),
+  },
   ...chats.chats.map((c) => ({
     group: "Threads",
     label: chatTitle(c),

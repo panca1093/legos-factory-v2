@@ -10,6 +10,7 @@ import { usePersonas } from "../../stores/personas";
 import type { RuntimeInfo, Settings } from "../../types/api";
 import AgentsSection from "../settings/AgentsSection.vue";
 import ConnectionsSection from "../settings/ConnectionsSection.vue";
+import SkillsSection from "../settings/SkillsSection.vue";
 import "../settings/settings.css";
 import { permissionLabel } from "./workspace";
 
@@ -255,13 +256,7 @@ onMounted(async () => {
             :credentials-configured="runtime?.credentials_configured ?? true"
           />
 
-          <div v-else-if="page === 'skills'" class="lg-set-group">
-            <h2>Skills</h2>
-            <p class="lg-hint">
-              A catalog of skills per agent is coming. Until then agents use the
-              skills of their harness.
-            </p>
-          </div>
+          <SkillsSection v-else-if="page === 'skills'" />
 
           <div v-else-if="page === 'memory'" class="lg-set-group">
             <h2>Memory</h2>
