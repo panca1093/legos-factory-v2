@@ -694,7 +694,12 @@ describe("app shell", () => {
         ok: true,
         status: 200,
         text: async () =>
-          JSON.stringify({ projects: [], work_orders: [], chats: [] }),
+          JSON.stringify({
+            projects: [],
+            work_orders: [],
+            chats: [],
+            personas: [{ id: "k", name: "Kai" }],
+          }),
       })),
     );
   });
@@ -717,30 +722,18 @@ describe("app shell", () => {
     await flushPromises();
     return w;
   }
-  it("swaps the chat rail for the project rail on project routes", async () => {
+  it("swaps the workspace sidebar for the project rail on project routes", async () => {
     const project = await shell("/projects/p1/wo/x");
-    expect(project.find("#rail").attributes("aria-label")).toBe(
+    expect(project.find(".lg-side").attributes("aria-label")).toBe(
       "Project sidebar",
     );
     expect(project.find(".pr").exists()).toBe(true);
-    expect(project.find(".rail-tree").exists()).toBe(false);
+    expect(project.find(".lg-side-search").exists()).toBe(false);
     expect(project.findAll("usage-card-stub")).toHaveLength(1);
     project.unmount();
-    const chats = await shell("/chats");
-    expect(chats.find(".pr").exists()).toBe(false);
-    expect(chats.find(".rail-tree").exists()).toBe(true);
-    chats.unmount();
-  });
-  it("puts the attention dot on Projects and has Projects and Reviews in the nav", async () => {
-    const w = await shell("/projects");
-    const labels = w.findAll(".topnav a").map((a) => a.text());
-    expect(labels).toEqual([
-      "Home",
-      "Chats",
-      "Projects",
-      "Reviews",
-      "Knowledge",
-    ]);
-    w.unmount();
+    const tasks = await shell("/tasks");
+    expect(tasks.find(".pr").exists()).toBe(false);
+    expect(tasks.find(".lg-side-search").exists()).toBe(true);
+    tasks.unmount();
   });
 });
