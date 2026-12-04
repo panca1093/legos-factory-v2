@@ -7,6 +7,7 @@ import {
 } from "../types/api";
 import type { SessionInfo } from "../features/chats/sessionRail";
 import { streamChat, type ChatStreamBody } from "../services/api/chatStream";
+import type { ChatRoute } from "../types/workspace";
 
 export type ChatAttachment =
   | {
@@ -29,6 +30,8 @@ export interface Chat {
   id: string;
   user_id: string;
   project_id?: string;
+  persona_id?: string;
+  pending_approvals?: number;
   title: string;
   model: string;
   created_at: string;
@@ -42,6 +45,7 @@ export interface ChatStep {
   name: string;
   target: string;
   failed: boolean;
+  class?: string;
 }
 export interface ChatMessage {
   id: number;
@@ -56,6 +60,10 @@ export interface ChatMessage {
   // set in this browser only, while or after a turn that read the project's code
   repo?: ChatRepo;
   step?: ChatStep;
+  steps?: ChatStep[];
+  thinking?: string;
+  route?: ChatRoute;
+  persona_id?: string;
   permissions?: ChatPermission[];
 }
 export interface WorkOrderDraft {
@@ -104,13 +112,21 @@ export const useChats = defineStore("chats", {
       this.defaultModel = r.default ?? "";
     },
     async create(
-      body: { title?: string; model?: string; project_id?: string } = {},
+      body: {
+        title?: string;
+        model?: string;
+        project_id?: string;
+        persona_id?: string;
+      } = {},
     ) {
       const r = await api.post<{ chat: Chat }>("/api/v1/chats", body);
       this.chats = [r.chat, ...this.chats.filter((c) => c.id !== r.chat.id)];
       return r.chat;
     },
-    async update(id: string, patch: { model?: string; project_id?: string }) {
+    async update(
+      id: string,
+      patch: { model?: string; project_id?: string; persona_id?: string },
+    ) {
       const r = await api.patch<{ chat: Chat }>(`/api/v1/chats/${id}`, patch);
       this.chats = this.chats
         .map((c) => (c.id === id ? r.chat : c))
@@ -220,6 +236,9 @@ export const useChats = defineStore("chats", {
                 ...m,
                 ...(x.repo ? { repo: x.repo } : {}),
                 ...(x.permissions ? { permissions: x.permissions } : {}),
+                ...(x.steps ? { steps: x.steps } : {}),
+                ...(x.thinking ? { thinking: x.thinking } : {}),
+                ...(x.route ? { route: x.route } : {}),
                 ...(error ? { error } : {}),
               }
             : x,
@@ -252,6 +271,11 @@ export const useChats = defineStore("chats", {
             tool?: string;
             input?: string;
             outcome?: string;
+            persona_id?: string;
+            reason?: ChatRoute["reason"];
+            approval_id?: string;
+            action?: string;
+            taint_sources?: string[];
           };
           const reply = find(tmpReply);
           if ((event === "done" || event === "error") && reply)
@@ -265,8 +289,14 @@ export const useChats = defineStore("chats", {
             delete reply.step;
           } else if (event === "repo" && reply && d.project_id && d.sha)
             reply.repo = { project_id: d.project_id, sha: d.sha };
-          else if (event === "step" && reply && d.tools?.length)
+          else if (event === "step" && reply && d.tools?.length) {
             reply.step = d.tools[d.tools.length - 1];
+            reply.steps = [...(reply.steps ?? []), ...d.tools];
+          } else if (event === "route" && reply && d.persona_id && d.reason) {
+            reply.route = { persona_id: d.persona_id, reason: d.reason };
+            reply.persona_id = d.persona_id;
+          } else if (event === "thinking" && reply)
+            reply.thinking = (reply.thinking ?? "") + (d.text ?? "");
           else if (
             event === "permission" &&
             reply &&
@@ -282,6 +312,12 @@ export const useChats = defineStore("chats", {
                 tool: d.tool,
                 input: d.input ?? "",
                 state: "pending",
+                ...(d.approval_id ? { approval_id: d.approval_id } : {}),
+                ...(d.action ? { action: d.action } : {}),
+                ...(d.reason ? { reason: d.reason } : {}),
+                ...(d.taint_sources?.length
+                  ? { taint_sources: d.taint_sources }
+                  : {}),
               },
             ];
           else if (event === "permission_resolved" && reply && d.id) {

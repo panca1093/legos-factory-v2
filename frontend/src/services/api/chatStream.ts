@@ -1,10 +1,13 @@
 import { ApiError } from "../../types/api";
 import type { ChatMessage, ChatRepo, ChatStep } from "../../stores/chats";
+import type { ChatRoute } from "../../types/workspace";
 
 export interface ChatStreamBody {
   content: string;
   file_ids?: string[];
   kb?: { id: string; quote?: string };
+  persona_id?: string;
+  idem_key?: string;
 }
 export type ChatBody = ChatStreamBody;
 export interface ChatStreamEvent {
@@ -16,9 +19,20 @@ export type ChatEvent =
   | { event: "repo"; data: ChatRepo }
   | { event: "delta"; data: { text: string } }
   | { event: "step"; data: { tools: ChatStep[] } }
+  | { event: "route"; data: ChatRoute }
+  | { event: "thinking"; data: { text: string } }
   | {
       event: "permission";
-      data: { id: string; server: string; tool: string; input: string };
+      data: {
+        id: string;
+        server: string;
+        tool: string;
+        input: string;
+        approval_id?: string;
+        action?: string;
+        reason?: string;
+        taint_sources?: string[];
+      };
     }
   | {
       event: "permission_resolved";
