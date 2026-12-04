@@ -109,6 +109,10 @@ func (m *MCPServers) view(ctx context.Context, rec *model.MCPServerRec) model.MC
 		}
 	}
 	v := model.MCPServerView{MCPServerRec: *rec, SecretKeys: keys, ApproxTokens: size / 4}
+	v.Tools = slices.Clone(rec.Tools)
+	for i := range v.Tools {
+		v.Tools[i].InputSchema = nil
+	}
 	if rec.Auth == model.MCPAuthOAuth {
 		m.oauthView(ctx, rec, &v)
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/labstack/echo/v4"
 	echomw "github.com/labstack/echo/v4/middleware"
 
+	"legos-factory/backend/internal/hub"
 	"legos-factory/backend/internal/model"
 	"legos-factory/backend/internal/store"
 	"legos-factory/backend/internal/usecase"
@@ -48,6 +49,7 @@ type Server struct {
 	Agents       *usecase.Agents
 	Personas     *usecase.Personas
 	WS           *usecase.WorkspaceSettings
+	Hub          *hub.Hub
 	Models       func(ctx echo.Context) ([]model.ModelInfo, error)
 	log          *slog.Logger
 }
@@ -212,6 +214,7 @@ func (s *Server) routes() {
 	e.POST("/api/v1/auth/logout", s.handleLogout)
 	e.GET("/api/v1/auth/oidc/start", s.handleOIDCStart)
 	e.GET("/auth/oidc/callback", s.handleOIDCCallback)
+	e.POST("/api/v1/hub/mcp", s.handleHubMCP)
 
 	api := e.Group("/api/v1")
 	api.Use(s.requireAuth)

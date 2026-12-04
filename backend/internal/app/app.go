@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 	"legos-factory/backend/internal/agent"
 	"legos-factory/backend/internal/gate"
 	httpapi "legos-factory/backend/internal/http"
+	"legos-factory/backend/internal/hub"
 	"legos-factory/backend/internal/integration"
 	"legos-factory/backend/internal/kb"
 	"legos-factory/backend/internal/mailbox"
@@ -29,6 +31,18 @@ import (
 	"legos-factory/backend/internal/store"
 	"legos-factory/backend/internal/usecase"
 )
+
+// hubHostPort is where agents on this machine reach the listener: an unspecified host means loopback.
+func hubHostPort(addr string) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return addr
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	return net.JoinHostPort(host, port)
+}
 
 type App struct {
 	Cfg      *model.Config
@@ -386,6 +400,10 @@ func Build(cfg *model.Config, log *slog.Logger) (*App, error) {
 	srv.Chat.Mail, srv.Chat.Gate = mail, approvals
 	personas := &usecase.Personas{Store: &store.PersonaRepo{DB: db}, Agents: agents, Lanes: mail, Approvals: approvals}
 	srv.Personas, srv.Chat.Personas = personas, personas
+	hubSessions := &hub.Sessions{DB: db}
+	srv.Hub = &hub.Hub{Sessions: hubSessions, Guard: usecase.HubGuard{Chat: srv.Chat},
+		Up: &usecase.HubUpstreams{MCP: mcpServers, Personas: &store.PersonaRepo{DB: db}, Settings: settingsRepo, CallTool: agent.CallMCPTool}}
+	srv.Chat.HubSessions, srv.Chat.HubURL = hubSessions, "http://"+hubHostPort(cfg.Addr)+"/api/v1/hub/mcp"
 	if acpMode {
 		srv.Chat.PersonaRunner = func(ctx context.Context, userID, id string) (usecase.Harness, []string, []string, error) {
 			if err := agents.Ready(ctx, id); err != nil {

@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"legos-factory/backend/internal/gate"
+	"legos-factory/backend/internal/hub"
 	"legos-factory/backend/internal/model"
 )
 
@@ -109,6 +110,12 @@ type Chat struct {
 	PersonaRunner func(ctx context.Context, userID, harness string) (h Harness, env, args []string, err error)
 	// PersonaAccount names the account serving a harness, for usage records.
 	PersonaAccount func(ctx context.Context, userID, harness string) RunAccount
+	// HubSessions and HubURL, when both are set, give an agent on a harness that takes HTTP MCP servers one server, the hub, in place of the MCP servers themselves.
+	HubSessions interface {
+		Issue(ctx context.Context, s hub.Session, ttl time.Duration) (string, error)
+		Revoke(ctx context.Context, token string) error
+	}
+	HubURL string
 	// Dir is the empty directory chat agents run in.
 	Dir string
 	// Repo returns the project's checkout and its HEAD, refreshed first when asked; nil means chats never read code.
@@ -130,6 +137,7 @@ type Chat struct {
 	ses      map[string]chatSession
 	perms    map[string]chatPerm            // pending permission requests by id
 	allowAll map[string]map[string]struct{} // chat id → mcp__server__tool the user allowed for the rest of the chat
+	hubTurns map[string]*hubTurn            // the turn running for a (chat, agent), which a hub call is gated by
 
 	lmu    sync.Mutex              // the model-list cache, never held while fetching
 	listed map[string]listedModels // by chat owner: each user's account offers its own models
@@ -146,6 +154,8 @@ type chatSession struct {
 	id, projectID, sha, mcp string
 	persona                 string  // the agent's soul and model the session started with
 	h                       Harness // the harness holding the session
+	hubToken                string  // the hub token the harness holds for this session; revoked when the session ends
+	hubExp                  time.Time
 }
 
 type ChatModel struct {
@@ -628,6 +638,9 @@ func (c *Chat) forget(id string) {
 	if sh, can := h.(SessionHarness); ok && can {
 		sh.Close(s.id)
 	}
+	if s.hubToken != "" {
+		_ = c.HubSessions.Revoke(context.Background(), s.hubToken)
+	}
 }
 
 // Send validates and stores the user's message, then answers it, reporting
@@ -994,7 +1007,19 @@ func (c *Chat) answer(ctx context.Context, gone <-chan struct{}, ch *model.Chat,
 		sel = gateSelection(g, sel, g.persona.MCPAllow)
 	}
 	mcp := mcpFingerprint(model.AgentRequest{MCP: sel.Servers, MCPAllow: sel.Allow, MCPDeny: sel.Deny, MCPAsk: sel.Ask})
-	if len(sel.Servers) > 0 {
+	useHub := g != nil && g.persona != nil && c.HubSessions != nil && c.HubURL != "" && harnessTakesHTTPMCP(ctx, h)
+	hubToken, hubKept := "", false
+	if useHub {
+		mcp = "hub"
+		ht := &hubTurn{ctx: ctx, gone: gone, chatID: ch.ID, g: g, announced: announced, emit: emit}
+		c.setHubTurn(ch.ID, g.persona.ID, ht)
+		defer c.clearHubTurn(ch.ID, g.persona.ID, ht)
+		defer func() {
+			if hubToken != "" && !hubKept {
+				_ = c.HubSessions.Revoke(context.WithoutCancel(ctx), hubToken)
+			}
+		}()
+	} else if len(sel.Servers) > 0 {
 		info.mcpBytes = sel.Bytes
 	}
 
@@ -1003,7 +1028,7 @@ func (c *Chat) answer(ctx context.Context, gone <-chan struct{}, ch *model.Chat,
 		c.mu.Lock()
 		kept, ok := c.ses[ch.ID]
 		c.mu.Unlock()
-		if ok && (kept.projectID != c.readableProject(ch) || kept.mcp != mcp || kept.persona != fingerprint || kept.h != h) {
+		if ok && (kept.projectID != c.readableProject(ch) || kept.mcp != mcp || kept.persona != fingerprint || kept.h != h || (useHub && hubTokenStale(kept.hubExp))) {
 			c.forget(ch.ID)
 			c.mu.Lock()
 			delete(c.allowAll, ch.ID)
@@ -1012,12 +1037,13 @@ func (c *Chat) answer(ctx context.Context, gone <-chan struct{}, ch *model.Chat,
 		}
 		if ok {
 			cur = kept
+			hubToken, hubKept = kept.hubToken, true
 			req.Prompt = turn
 			var err error
 			ses, err = sh.Continue(ctx, cur.id, req)
 			if errors.Is(err, model.ErrAgentSessionNotFound) {
 				c.forget(ch.ID)
-				ses = nil
+				ses, hubToken, hubKept = nil, "", false
 			} else if err != nil {
 				c.forget(ch.ID)
 				return model.AgentResult{}, info, err
@@ -1044,7 +1070,16 @@ func (c *Chat) answer(ctx context.Context, gone <-chan struct{}, ch *model.Chat,
 				}
 			}
 		}
-		applySelection(&req, sel)
+		if useHub {
+			var err error
+			if hubToken, err = c.HubSessions.Issue(ctx, hub.Session{UserID: ch.UserID, PersonaID: g.persona.ID, ChatID: ch.ID}, hubTokenTTL); err != nil {
+				return model.AgentResult{}, info, err
+			}
+			req.MCP = []model.MCPServer{{Name: hubServerName, Transport: model.MCPHTTP, URL: c.HubURL, Secret: map[string]string{"Authorization": "Bearer " + hubToken}}}
+			req.MCPAllow = []string{"mcp__" + hubServerName}
+		} else {
+			applySelection(&req, sel)
+		}
 		replays := c.replayFiles(ch.ID, history, min(chatReplayBudget, maxChatMessageBytes-info.attachBytes))
 		for _, f := range replays {
 			info.attachBytes += len(f.Data)
@@ -1069,7 +1104,12 @@ func (c *Chat) answer(ctx context.Context, gone <-chan struct{}, ch *model.Chat,
 		if c.ses == nil {
 			c.ses = map[string]chatSession{}
 		}
-		c.ses[ch.ID] = chatSession{id: ses.ID(), projectID: cur.projectID, sha: cur.sha, mcp: mcp, persona: fingerprint, h: h}
+		kept := chatSession{id: ses.ID(), projectID: cur.projectID, sha: cur.sha, mcp: mcp, persona: fingerprint, h: h, hubToken: hubToken, hubExp: cur.hubExp}
+		if hubToken != "" && cur.hubToken == "" {
+			kept.hubExp = time.Now().Add(hubTokenTTL)
+		}
+		c.ses[ch.ID] = kept
+		hubKept = true
 		c.mu.Unlock()
 	}
 	return res, info, nil
@@ -1294,6 +1334,12 @@ func ChatUser(ctx context.Context) string {
 func harnessTakesMCP(h Harness) bool {
 	m, ok := h.(interface{ SupportsMCP() bool })
 	return !ok || m.SupportsMCP()
+}
+
+// harnessTakesHTTPMCP is true when the harness said at initialize that it accepts HTTP MCP servers, which is what the hub is.
+func harnessTakesHTTPMCP(ctx context.Context, h Harness) bool {
+	m, ok := h.(interface{ SupportsHTTPMCP(context.Context) bool })
+	return ok && m.SupportsHTTPMCP(ctx)
 }
 
 func (c *Chat) account(ctx context.Context, userID string) RunAccount {

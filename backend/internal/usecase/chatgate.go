@@ -73,6 +73,11 @@ func (c *Chat) beginDelivery(ctx context.Context, u *model.User, chatID string, 
 func stepCall(t model.AgentTool) (server, tool string, input map[string]any) {
 	if rest, ok := strings.CutPrefix(t.Name, "mcp__"); ok {
 		if s, n, ok := strings.Cut(rest, "__"); ok {
+			if s == hubServerName {
+				if s2, n2, ok := strings.Cut(n, "__"); ok {
+					return s2, n2, nil
+				}
+			}
 			return s, n, nil
 		}
 	}
@@ -133,7 +138,11 @@ func (c *Chat) observeStep(ctx context.Context, g *turnGate, tools []model.Agent
 
 // gatedPermission decides a writing call for an agent: allow on its own, or hold it for the user with an approval card.
 func (c *Chat) gatedPermission(hctx, turn context.Context, gone <-chan struct{}, chatID string, g *turnGate, p model.PermissionRequest, announced func(), emit func(ChatEvent)) bool {
-	class := gate.Classify(p.Server, p.Tool, p.Input)
+	return c.gateCall(hctx, turn, gone, chatID, g, p, gate.Classify(p.Server, p.Tool, p.Input), announced, emit)
+}
+
+// gateCall is gatedPermission for a call whose class the caller already knows.
+func (c *Chat) gateCall(hctx, turn context.Context, gone <-chan struct{}, chatID string, g *turnGate, p model.PermissionRequest, class gate.Class, announced func(), emit func(ChatEvent)) bool {
 	decision, reason := gate.Decide(gate.Level(g.persona.Permission), class, g.snapshot())
 	if g.userAsk[mcpToolName(p.Server, p.Tool)] {
 		decision, reason = gate.Hold, "set to ask in your tool settings"
