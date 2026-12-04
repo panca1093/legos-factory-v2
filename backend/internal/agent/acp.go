@@ -734,6 +734,7 @@ type acpConn struct {
 
 type acpTool struct {
 	name      string
+	kind      string
 	input     map[string]any
 	locations []string
 }
@@ -984,6 +985,7 @@ func (c *acpConn) onUpdate(params json.RawMessage) {
 			Severity    string         `json:"severity"`
 			Description string         `json:"description"`
 			Title       string         `json:"title"`
+			ToolKind    string         `json:"kind"`
 			Status      string         `json:"status"`
 			RawInput    map[string]any `json:"rawInput"`
 			Locations   []struct {
@@ -1041,6 +1043,9 @@ func (c *acpConn) onUpdate(params json.RawMessage) {
 			t = &acpTool{name: u.Title}
 			c.tools[u.ToolCallID] = t
 		}
+		if u.ToolKind != "" {
+			t.kind = u.ToolKind
+		}
 		if len(u.RawInput) > 0 {
 			t.input = u.RawInput
 		}
@@ -1050,7 +1055,7 @@ func (c *acpConn) onUpdate(params json.RawMessage) {
 		if u.Status == "completed" || u.Status == "failed" {
 			delete(c.tools, u.ToolCallID)
 			c.steps++
-			step = &model.AgentStep{N: c.steps, Tools: []model.AgentTool{{Name: t.name, Target: c.target(t), Failed: u.Status == "failed"}}}
+			step = &model.AgentStep{N: c.steps, Tools: []model.AgentTool{{Name: t.name, Kind: t.kind, Target: c.target(t), Failed: u.Status == "failed"}}}
 		}
 	}
 	onStep := c.onStep // Continue swaps it between prompts

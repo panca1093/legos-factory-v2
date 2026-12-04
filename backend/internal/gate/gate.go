@@ -3,6 +3,7 @@ package gate
 import (
 	"slices"
 	"strings"
+	"unicode"
 
 	"legos-factory/backend/internal/model"
 )
@@ -28,27 +29,22 @@ const (
 	Hold  Decision = "hold"
 )
 
-var ReadOnlyShell = []string{"ls", "cat", "head", "tail", "wc", "grep", "rg", "find", "pwd", "echo", "which", "tree", "stat", "du", "diff", "git status", "git diff", "git log", "git show", "git branch", "go test", "go vet"}
-
 var (
-	repoWrite   = []string{"edit", "write", "multiedit", "notebookedit", "patch", "apply_patch", "delete", "move"}
-	repoShell   = []string{"bash", "shell", "execute"}
-	repoRead    = []string{"read", "grep", "glob", "ls", "list", "search", "think", "todowrite", "todoread"}
-	repoOutside = []string{"webfetch", "websearch", "fetch"}
-	mcpReadOps  = []string{"get", "list", "read", "search", "fetch", "view", "query"}
+	repoWrite     = []string{"edit", "write", "multiedit", "notebookedit", "patch", "apply_patch", "delete", "move"}
+	repoShell     = []string{"bash", "shell", "execute"}
+	repoRead      = []string{"read", "grep", "glob", "ls", "list", "search", "think", "todowrite", "todoread"}
+	repoOutside   = []string{"webfetch", "websearch", "fetch"}
+	mcpReadVerbs  = []string{"get", "list", "read", "search", "fetch", "view", "describe", "show"}
+	mcpWriteVerbs = []string{"create", "update", "delete", "archive", "set", "add", "remove", "write", "send", "post", "put", "patch", "run", "exec", "execute", "query", "move", "merge", "close", "assign"}
 )
 
 // Classify: an unknown tool of the agent's own is treated as a shell command, so it is never silently allowed.
 func Classify(server, tool string, input map[string]any) Class {
 	t := strings.ToLower(tool)
 	if server != model.RepoToolServer {
-		if i := strings.LastIndex(t, "__"); i >= 0 {
-			t = t[i+2:]
-		}
-		for _, p := range mcpReadOps {
-			if strings.HasPrefix(t, p) {
-				return ClassOutsideRead
-			}
+		words := verbWords(tool[strings.LastIndex(tool, "__")+1:])
+		if len(words) > 0 && slices.Contains(mcpReadVerbs, words[0]) && !slices.ContainsFunc(words, func(w string) bool { return slices.Contains(mcpWriteVerbs, w) }) {
+			return ClassOutsideRead
 		}
 		return ClassOutsideWrite
 	}
@@ -60,7 +56,7 @@ func Classify(server, tool string, input map[string]any) Class {
 	case slices.Contains(repoOutside, t):
 		return ClassOutsideRead
 	case slices.Contains(repoShell, t):
-		if readOnlyCommand(commandWords(input["command"])) {
+		if ReadOnlyInput(input["command"]) {
 			return ClassShellReadonly
 		}
 	}
@@ -89,28 +85,29 @@ func commandWords(v any) []string {
 	return nil
 }
 
-func readOnlyCommand(w []string) bool {
-	if len(w) == 0 {
-		return false
-	}
-	key := w[0]
-	if (key == "git" || key == "go") && len(w) > 1 {
-		key += " " + w[1]
-	}
-	if !slices.Contains(ReadOnlyShell, key) {
-		return false
-	}
-	for _, a := range w[1:] {
-		switch {
-		case key == "find" && slices.Contains([]string{"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint"}, a):
-			return false
-		case key == "git branch" && slices.Contains([]string{"-d", "-D", "-m", "-M", "-c", "-C", "--delete", "--move", "--copy"}, a):
-			return false
-		case strings.HasPrefix(key, "git ") && strings.HasPrefix(a, "--output"):
-			return false
+// verbWords splits a tool name into lowercase words at _, - and camelCase boundaries.
+func verbWords(name string) []string {
+	var words []string
+	var cur []rune
+	flush := func() {
+		if len(cur) > 0 {
+			words = append(words, strings.ToLower(string(cur)))
+			cur = nil
 		}
 	}
-	return true
+	for _, r := range name {
+		switch {
+		case r == '_' || r == '-' || r == ' ' || r == '.':
+			flush()
+		case unicode.IsUpper(r):
+			flush()
+			cur = append(cur, r)
+		default:
+			cur = append(cur, r)
+		}
+	}
+	flush()
+	return words
 }
 
 type Turn struct {

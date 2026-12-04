@@ -348,8 +348,8 @@ func TestACPRunReportsStepsTextAndUsage(t *testing.T) {
 		t.Fatalf("reviewer config = %s", reply.Config)
 	}
 	want := []model.AgentStep{
-		{N: 1, Tools: []model.AgentTool{{Name: "read", Target: "a/b/c.go"}}},
-		{N: 2, Tools: []model.AgentTool{{Name: "shell", Target: "go test ./...", Failed: true}}},
+		{N: 1, Tools: []model.AgentTool{{Name: "read", Kind: "read", Target: "a/b/c.go"}}},
+		{N: 2, Tools: []model.AgentTool{{Name: "shell", Kind: "execute", Target: "go test ./...", Failed: true}}},
 	}
 	if fmt.Sprint(steps) != fmt.Sprint(want) {
 		t.Fatalf("steps = %+v\nwant   %+v", steps, want)
@@ -972,9 +972,9 @@ func TestACPReadStepTargetIsWorkspaceRelative(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []model.AgentStep{
-		{N: 1, Tools: []model.AgentTool{{Name: "Read File", Target: "backend/internal/usecase/chat.go"}}},
-		{N: 2, Tools: []model.AgentTool{{Name: "Read File", Target: "go.mod"}}},
-		{N: 3, Tools: []model.AgentTool{{Name: "grep", Target: "decidePlanGate"}}},
+		{N: 1, Tools: []model.AgentTool{{Name: "Read File", Kind: "read", Target: "backend/internal/usecase/chat.go"}}},
+		{N: 2, Tools: []model.AgentTool{{Name: "Read File", Kind: "read", Target: "go.mod"}}},
+		{N: 3, Tools: []model.AgentTool{{Name: "grep", Kind: "search", Target: "decidePlanGate"}}},
 	}
 	if fmt.Sprint(steps) != fmt.Sprint(want) {
 		t.Fatalf("steps = %+v\nwant   %+v", steps, want)

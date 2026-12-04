@@ -442,3 +442,69 @@ func TestGateDeliveriesAndApprovalsOwnership(t *testing.T) {
 		t.Fatalf("approvals: %v", err)
 	}
 }
+
+func TestStepCallKinds(t *testing.T) {
+	cases := []struct {
+		tool model.AgentTool
+		want gate.Class
+	}{
+		{model.AgentTool{Name: "Whatever", Kind: "read"}, gate.ClassRead},
+		{model.AgentTool{Name: "Whatever", Kind: "search"}, gate.ClassRead},
+		{model.AgentTool{Name: "Whatever", Kind: "think"}, gate.ClassRead},
+		{model.AgentTool{Name: "Read File", Kind: "edit"}, gate.ClassWrite},
+		{model.AgentTool{Name: "x", Kind: "delete"}, gate.ClassWrite},
+		{model.AgentTool{Name: "x", Kind: "move"}, gate.ClassWrite},
+		{model.AgentTool{Name: "x", Kind: "execute", Target: "git status"}, gate.ClassShellReadonly},
+		{model.AgentTool{Name: "x", Kind: "execute", Target: "git push"}, gate.ClassShell},
+		{model.AgentTool{Name: "x", Kind: "execute"}, gate.ClassShell},
+		{model.AgentTool{Name: "x", Kind: "fetch"}, gate.ClassOutsideRead},
+		{model.AgentTool{Name: "x", Kind: "other"}, gate.ClassShell},
+		{model.AgentTool{Name: "x", Kind: "brand-new"}, gate.ClassShell},
+		{model.AgentTool{Name: "Read File"}, gate.ClassRead},
+		{model.AgentTool{Name: "mcp__github__get_issue", Kind: "other"}, gate.ClassOutsideRead},
+	}
+	for _, c := range cases {
+		s, n, in := stepCall(c.tool)
+		if got := gate.Classify(s, n, in); got != c.want {
+			t.Errorf("%+v = %s, want %s", c.tool, got, c.want)
+		}
+	}
+	if !unknownKind(model.AgentTool{Name: "x", Kind: "other"}) || unknownKind(model.AgentTool{Name: "x", Kind: "read"}) || unknownKind(model.AgentTool{Name: "mcp__a__b", Kind: "other"}) || unknownKind(model.AgentTool{Name: "x"}) {
+		t.Fatal("unknownKind")
+	}
+}
+
+func TestGateUnknownKindStepTaintsAndMarksActed(t *testing.T) {
+	h := &gateScript{calls: []scriptedCall{{step: &model.AgentStep{N: 1, Tools: []model.AgentTool{{Name: "Mystery", Kind: "other"}}}}}}
+	g, _ := newGateRig(t, h, "full")
+	g.start("go", "").finish(t)
+	if d := g.delivery(t); !d.Tainted || !d.Acted {
+		t.Fatalf("delivery: %+v", d)
+	}
+}
+
+func TestGateAllowedOutsideReadPermissionTaints(t *testing.T) {
+	h := &gateScript{calls: []scriptedCall{{perm: &model.PermissionRequest{Server: "github", Tool: "get_issue"}}}}
+	g, _ := newGateRig(t, h, "ask")
+	g.start("go", "").finish(t)
+	if d := g.delivery(t); !d.Tainted || d.Acted || len(d.TaintSources) != 1 || d.TaintSources[0] != "github: get_issue" {
+		t.Fatalf("delivery: %+v", d)
+	}
+}
+
+func TestGateSelection(t *testing.T) {
+	g := &turnGate{}
+	sel := model.MCPSelection{Allow: []string{"mcp__gh__get_issue", "mcp__gh__create_issue", "mcp__jira__get_issue"}, Ask: []string{"mcp__gh__create_issue"}}
+	out := gateSelection(g, sel, nil)
+	if len(out.Ask) != 3 || !g.userAsk["mcp__gh__create_issue"] || g.userAsk["mcp__gh__get_issue"] {
+		t.Fatalf("all allowed asked, user ask kept: %+v %v", out.Ask, g.userAsk)
+	}
+	out = gateSelection(&turnGate{}, sel, []string{"gh", "mcp__jira__get_issue"})
+	if len(out.Allow) != 3 {
+		t.Fatalf("server and tool names: %v", out.Allow)
+	}
+	out = gateSelection(&turnGate{}, sel, []string{"jira"})
+	if len(out.Allow) != 1 || out.Allow[0] != "mcp__jira__get_issue" || len(out.Ask) != 1 {
+		t.Fatalf("narrowed: %+v", out)
+	}
+}

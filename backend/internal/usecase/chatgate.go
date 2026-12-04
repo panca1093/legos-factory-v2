@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -21,7 +22,8 @@ type turnGate struct {
 	mu       sync.Mutex
 	turn     gate.Turn
 	delivery *mailbox.Delivery
-	persona  *model.Persona // nil: no agent, every writing call asks the user
+	persona  *model.Persona  // nil: no agent, every writing call asks the user
+	userAsk  map[string]bool // MCP tools the user set to ask, set before the agent starts
 }
 
 func (g *turnGate) snapshot() gate.Turn {
@@ -79,12 +81,25 @@ func (c *Chat) beginDelivery(ctx context.Context, u *model.User, chatID string, 
 	return claimed, nil, nil
 }
 
-// stepCall guesses the call behind a step: the harness reports a title and target, not the input.
+// stepCall maps a step's tool to the call the gate classifies: by the ACP tool kind, or by the title when the harness gave no kind.
 func stepCall(t model.AgentTool) (server, tool string, input map[string]any) {
 	if rest, ok := strings.CutPrefix(t.Name, "mcp__"); ok {
 		if s, n, ok := strings.Cut(rest, "__"); ok {
 			return s, n, nil
 		}
+	}
+	switch t.Kind {
+	case "":
+	case "read", "search", "think":
+		return model.RepoToolServer, "read", nil
+	case "edit", "delete", "move":
+		return model.RepoToolServer, "edit", nil
+	case "execute":
+		return model.RepoToolServer, "bash", map[string]any{"command": t.Target}
+	case "fetch":
+		return model.RepoToolServer, "fetch", nil
+	default:
+		return model.RepoToolServer, "other", nil
 	}
 	w, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(t.Name)), " ")
 	switch {
@@ -97,6 +112,16 @@ func stepCall(t model.AgentTool) (server, tool string, input map[string]any) {
 	return model.RepoToolServer, "bash", map[string]any{"command": t.Name}
 }
 
+// unknownKind: a repo tool of a kind the gate cannot place may both read from outside and change something.
+func unknownKind(t model.AgentTool) bool {
+	return t.Kind != "" && !strings.HasPrefix(t.Name, "mcp__") && !slices.Contains([]string{"read", "search", "think", "edit", "delete", "move", "execute", "fetch"}, t.Kind)
+}
+
+func (c *Chat) taintDelivery(ctx context.Context, g *turnGate, src string) {
+	g.observe(gate.ClassOutsideRead, src)
+	_ = c.Mail.Taint(context.WithoutCancel(ctx), g.delivery.ID, src)
+}
+
 // observeStep classes each tool of a step, taints the turn on outside reads and marks the delivery acted on changes.
 func (c *Chat) observeStep(ctx context.Context, g *turnGate, tools []model.AgentTool) []string {
 	classes := make([]string, len(tools))
@@ -104,15 +129,14 @@ func (c *Chat) observeStep(ctx context.Context, g *turnGate, tools []model.Agent
 		server, name, input := stepCall(t)
 		cl := gate.Classify(server, name, input)
 		classes[i] = string(cl)
-		switch {
-		case cl == gate.ClassOutsideRead:
+		if cl == gate.ClassOutsideRead || unknownKind(t) {
 			src := "web: " + strings.TrimSpace(t.Target+" "+t.Name)
 			if server != model.RepoToolServer {
 				src = server + ": " + name
 			}
-			g.observe(cl, src)
-			_ = c.Mail.Taint(ctx, g.delivery.ID, src)
-		case gate.IsChange(cl) && !t.Failed:
+			c.taintDelivery(ctx, g, src)
+		}
+		if gate.IsChange(cl) && !t.Failed {
 			_ = c.Mail.MarkActed(ctx, g.delivery.ID)
 		}
 	}
@@ -123,13 +147,20 @@ func (c *Chat) observeStep(ctx context.Context, g *turnGate, tools []model.Agent
 func (c *Chat) gatedPermission(hctx, turn context.Context, gone <-chan struct{}, chatID string, g *turnGate, p model.PermissionRequest, announced func(), emit func(ChatEvent)) bool {
 	class := gate.Classify(p.Server, p.Tool, p.Input)
 	decision, reason := gate.Decide(gate.Level(g.persona.Permission), class, g.snapshot())
-	if decision == gate.Allow {
-		if gate.IsChange(class) {
-			_ = c.Mail.MarkActed(context.WithoutCancel(turn), g.delivery.ID)
-		}
-		return true
+	if g.userAsk[mcpToolName(p.Server, p.Tool)] {
+		decision, reason = gate.Hold, "set to ask in your tool settings"
 	}
-	return c.askUser(hctx, turn, gone, chatID, p, announced, emit, &heldCall{g: g, class: class, reason: reason})
+	ok := decision == gate.Allow
+	if !ok {
+		ok = c.askUser(hctx, turn, gone, chatID, p, announced, emit, &heldCall{g: g, class: class, reason: reason})
+	}
+	if ok && decision == gate.Allow && gate.IsChange(class) {
+		_ = c.Mail.MarkActed(context.WithoutCancel(turn), g.delivery.ID)
+	}
+	if ok && class == gate.ClassOutsideRead {
+		c.taintDelivery(turn, g, p.Server+": "+p.Tool)
+	}
+	return ok
 }
 
 // ChatSummary is a chat as the list shows it.
