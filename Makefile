@@ -14,3 +14,4 @@ desktop: frontend/node_modules/.package-lock.json
 	cp backend/cmd/legos/Info.plist "$(desktop_bundle)/Info.plist"
 	mkdir -p "$(desktop_bundle)/Resources"
 	cp backend/cmd/legos/Legos.icns "$(desktop_bundle)/Resources/Legos.icns"
+	touch "$(desktop_bundle)/.."
