@@ -1,0 +1,185 @@
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref, watch } from "vue";
+import Button from "../../components/ui/Button.vue";
+import { useChats } from "../../stores/chats";
+import { unwrap, usePersonas } from "../../stores/personas";
+import { api, type McpServer } from "../../types/api";
+import type { PermissionLevel, PersonaDraft } from "../../types/workspace";
+import { permissionLabel } from "./workspace";
+
+const props = defineProps<{
+  initial: PersonaDraft;
+  defaultSoul?: string;
+  submitLabel: (name: string) => string;
+  busy?: boolean;
+  error?: string;
+}>();
+const emit = defineEmits<{ submit: [draft: PersonaDraft] }>();
+const personas = usePersonas(),
+  chats = useChats();
+const form = reactive<PersonaDraft>({ ...props.initial });
+const servers = ref<McpServer[]>([]);
+const levels = Object.keys(permissionLabel) as PermissionLevel[];
+
+watch(
+  () => props.initial,
+  (v) => Object.assign(form, v),
+);
+const models = computed(() =>
+  chats.models.filter((m) => m.harness === form.harness),
+);
+const harnessState = computed(
+  () => personas.harnesses.find((h) => h.id === form.harness)?.state,
+);
+const valid = computed(
+  () =>
+    form.name.trim().length > 0 &&
+    form.name.trim().length <= 40 &&
+    form.soul.trim().length > 0 &&
+    !!form.harness,
+);
+const allowed = computed(() => form.mcp_allow ?? []);
+function toggleServer(name: string) {
+  form.mcp_allow = allowed.value.includes(name)
+    ? allowed.value.filter((n) => n !== name)
+    : [...allowed.value, name];
+}
+function submit() {
+  if (valid.value) emit("submit", { ...form, name: form.name.trim() });
+}
+onMounted(() => {
+  void chats.loadModels().catch(() => undefined);
+  api
+    .get<unknown>("/api/v1/mcp-servers")
+    .then((r) => (servers.value = unwrap<McpServer>(r, "servers")))
+    .catch(() => undefined);
+  if (!form.harness) {
+    const first =
+      personas.harnesses.find((h) => h.state === "signed_in") ??
+      personas.harnesses.find((h) => h.installed);
+    if (first) form.harness = first.id;
+  }
+});
+</script>
+<template>
+  <form class="lg-form" @submit.prevent="submit">
+    <label
+      >Name
+      <input v-model="form.name" class="lg-field" maxlength="40" required />
+    </label>
+    <label
+      >Soul
+      <textarea v-model="form.soul" class="lg-field" required></textarea>
+    </label>
+    <div v-if="defaultSoul !== undefined">
+      <Button
+        small
+        type="button"
+        :disabled="form.soul === defaultSoul"
+        @click="form.soul = defaultSoul"
+        >Reset to default</Button
+      >
+    </div>
+    <label
+      >Harness
+      <select v-model="form.harness" class="lg-field" required>
+        <option v-for="h in personas.harnesses" :key="h.id" :value="h.id">
+          {{ h.name
+          }}{{
+            h.state === "signed_in"
+              ? ""
+              : h.state === "missing"
+                ? " (not installed)"
+                : " (signed out)"
+          }}
+        </option>
+        <option
+          v-if="
+            form.harness &&
+            !personas.harnesses.some((h) => h.id === form.harness)
+          "
+          :value="form.harness"
+        >
+          {{ form.harness }}
+        </option>
+      </select>
+      <span v-if="harnessState && harnessState !== 'signed_in'" class="lg-hint"
+        >This harness is
+        {{ harnessState === "missing" ? "not installed" : "signed out" }};
+        replies will fail until it is ready.</span
+      >
+    </label>
+    <label
+      >Model
+      <input
+        v-model="form.model"
+        class="lg-field"
+        list="agent-models"
+        placeholder="Harness default"
+      />
+      <datalist id="agent-models">
+        <option v-for="m in models" :key="m.id" :value="m.id">
+          {{ m.name }}
+        </option>
+      </datalist>
+    </label>
+    <div
+      role="group"
+      aria-label="Permission level"
+      style="display: grid; gap: 6px"
+    >
+      <span class="lg-hint" style="font-weight: 600">Permission level</span>
+      <div class="lg-perm">
+        <button
+          v-for="l in levels"
+          :key="l"
+          type="button"
+          :class="{ on: form.permission === l }"
+          :aria-pressed="form.permission === l"
+          @click="form.permission = l"
+        >
+          {{ permissionLabel[l] }}
+        </button>
+      </div>
+    </div>
+    <details>
+      <summary>Advanced</summary>
+      <div style="display: grid; gap: 12px; margin-top: 12px">
+        <div>
+          <span class="lg-hint" style="font-weight: 600"
+            >MCP servers this agent may use</span
+          >
+          <div
+            class="lg-chips"
+            style="justify-content: flex-start; margin-top: 6px"
+          >
+            <button
+              v-for="s in servers"
+              :key="s.id"
+              type="button"
+              class="lg-chipbtn"
+              :class="{ on: allowed.includes(s.name) }"
+              :aria-pressed="allowed.includes(s.name)"
+              @click="toggleServer(s.name)"
+            >
+              {{ s.name }}
+            </button>
+            <span v-if="!servers.length" class="lg-hint"
+              >No MCP servers connected.</span
+            >
+          </div>
+        </div>
+        <div>
+          <span class="lg-hint" style="font-weight: 600">Skills</span>
+          <p class="lg-hint">None yet. Skills arrive in a later release.</p>
+        </div>
+      </div>
+    </details>
+    <p v-if="error" class="form-error" role="alert">{{ error }}</p>
+    <div>
+      <Button variant="primary" type="submit" :disabled="!valid || busy">{{
+        submitLabel(form.name.trim() || "agent")
+      }}</Button>
+    </div>
+  </form>
+</template>

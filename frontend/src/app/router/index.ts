@@ -2,23 +2,83 @@ import { createRouter, createWebHistory } from "vue-router";
 import AppShell from "../layouts/AppShell.vue";
 import { api, type WorkOrder } from "../../types/api";
 import { legacyTabPath, woPath } from "../../features/projects/rail";
+import { useChats } from "../../stores/chats";
+import { threadPath } from "../../features/workspace/workspace";
 
 export const router = createRouter({
   history: createWebHistory(),
   routes: [
+    {
+      path: "/welcome",
+      name: "welcome",
+      component: () => import("../../features/workspace/WelcomeView.vue"),
+    },
+    {
+      path: "/settings/:page?",
+      name: "settings",
+      beforeEnter: (to) => {
+        if (to.params.page) return true;
+        if (to.query.section === "connections") return "/settings/mcp";
+        if (to.hash === "#agents") return "/settings/harnesses";
+        return true;
+      },
+      component: () => import("../../features/workspace/SettingsPage.vue"),
+    },
     {
       path: "/",
       component: AppShell,
       children: [
         {
           path: "",
-          name: "overview",
-          component: () => import("../../features/overview/OverviewView.vue"),
+          alias: "start",
+          name: "start",
+          meta: { bare: true, title: "New thread" },
+          component: () => import("../../features/workspace/StartView.vue"),
+        },
+        {
+          path: "spaces/:projectId/threads/:chatId",
+          name: "thread",
+          meta: { bare: true },
+          component: () => import("../../features/workspace/ThreadView.vue"),
         },
         {
           path: "chats/:id?",
           name: "chats",
-          component: () => import("../../features/chats/ChatsView.vue"),
+          redirect: (to) => {
+            const id = String(to.params.id ?? "");
+            if (!id) {
+              const project = to.query.project;
+              return {
+                path: "/start",
+                query: typeof project === "string" ? { space: project } : {},
+              };
+            }
+            const chat = useChats().chats.find((c) => c.id === id);
+            return threadPath({ id, project_id: chat?.project_id });
+          },
+        },
+        {
+          path: "tasks",
+          name: "tasks",
+          meta: { bare: true, title: "Tasks" },
+          component: () => import("../../features/workspace/TasksView.vue"),
+        },
+        {
+          path: "agents/new",
+          name: "agent-new",
+          meta: { bare: true, title: "Add an agent" },
+          component: () => import("../../features/workspace/AgentFormView.vue"),
+        },
+        {
+          path: "agents/:id",
+          name: "agent",
+          meta: { bare: true, title: "Agent" },
+          component: () => import("../../features/workspace/AgentFormView.vue"),
+        },
+        {
+          path: "overview",
+          name: "overview",
+          component: () => import("../../features/overview/OverviewView.vue"),
         },
         {
           path: "projects",
@@ -99,11 +159,6 @@ export const router = createRouter({
           path: "knowledge",
           name: "knowledge",
           component: () => import("../../features/knowledge/KnowledgeView.vue"),
-        },
-        {
-          path: "settings",
-          name: "settings",
-          component: () => import("../../features/settings/SettingsView.vue"),
         },
       ],
     },
