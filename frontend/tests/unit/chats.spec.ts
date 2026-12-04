@@ -185,6 +185,16 @@ describe("composer", () => {
     expect(w.find("button.ch-send").attributes("disabled")).toBeDefined();
     expect(w.text()).toContain("too long");
   });
+  it("shows Stop while busy when canStop is enabled and emits stop", async () => {
+    const w = mount(ChatComposer, {
+      props: { models, busy: true, canStop: true },
+    });
+    const stop = w.find('button[aria-label="Stop"]');
+    expect(stop.exists()).toBe(true);
+    expect(stop.attributes("disabled")).toBeUndefined();
+    await stop.trigger("click");
+    expect(w.emitted("stop")).toHaveLength(1);
+  });
 });
 
 describe("chats store send", () => {

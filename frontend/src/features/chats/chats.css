@@ -352,29 +352,37 @@
   gap: var(--space-1);
   padding: var(--space-3) var(--space-3) var(--space-2) var(--space-4);
   background: var(--surface);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-xl);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-2xl);
   box-shadow: var(--shadow-card);
   transition:
-    border-color var(--dur-fast),
-    box-shadow var(--dur-fast),
+    border-color var(--dur),
+    box-shadow var(--dur),
     background var(--dur-fast);
 }
-.composer:focus-within,
+.composer:focus-within {
+  border-color: var(--accent);
+  box-shadow: var(--shadow-pop);
+}
 .composer.drop {
   border-color: var(--accent);
   box-shadow: var(--shadow-focus);
-}
-.composer.drop {
   background: var(--tint);
 }
 .composer .ch-chips {
   margin: 0 0 var(--space-1);
 }
+.lg-start .composer {
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-4) var(--space-3);
+}
+.lg-start .composer textarea {
+  min-height: 84px;
+}
 .composer textarea {
   width: 100%;
-  min-height: 0;
-  max-height: 200px;
+  min-height: 24px;
+  max-height: 240px;
   padding: 0;
   border: 0;
   outline: 0;
@@ -393,6 +401,7 @@
   min-width: 0;
   align-items: center;
   gap: var(--space-2);
+  padding-top: var(--space-1);
 }
 .composer .ch-tool {
   width: var(--control-height-sm);
@@ -416,8 +425,17 @@
 }
 .composer .ch-end {
   display: flex;
+  min-width: 0;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--space-2);
+  margin-left: auto;
+}
+.composer .ch-agent-meta {
+  min-width: 0;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .composer .ch-send {
   display: grid;
@@ -442,6 +460,15 @@
 .composer .ch-send .icon {
   width: 18px;
   height: 18px;
+}
+.composer .ch-stop {
+  background: var(--ink);
+  color: var(--canvas);
+}
+.composer .ch-stop .icon {
+  width: 13px;
+  height: 13px;
+  fill: currentColor;
 }
 .composer .lg-menu button[aria-pressed] .icon {
   width: 16px;
@@ -623,12 +650,17 @@
     transform: rotate(360deg);
   }
 }
-@container composer (max-width: 600px) {
-  .composer .ch-hint {
+@container composer (max-width: 640px) {
+  .composer .ch-hint:not(.over) {
     display: none;
   }
   .composer .ch-end {
     margin-left: auto;
+  }
+}
+@container composer (max-width: 480px) {
+  .composer .ch-agent-meta {
+    display: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -179,6 +179,31 @@ func TestParseStatus(t *testing.T) {
 	}
 }
 
+func TestAntigravityStatusCarriesModelGroupQuotas(t *testing.T) {
+	status := parseStatus("antigravity", []byte(`{
+		"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+			{"name":"Gemini Models","buckets":[
+				{"window":"weekly","remaining_fraction":0.25,"reset_time":"2026-12-08T06:23:29Z"},
+				{"window":"5h","remaining_fraction":0.875}
+			]},
+			{"name":"Claude and GPT models","buckets":[
+				{"window":"weekly","remaining_fraction":1},
+				{"window":"5h"}
+			]}
+		]}}
+	}`), nil)
+	if status.Status != "signed_in" || status.Usage == nil || len(status.Usage.Groups) != 2 {
+		t.Fatalf("missing model groups: %+v", status)
+	}
+	gemini, claude := status.Usage.Groups[0], status.Usage.Groups[1]
+	if gemini.Name != "Gemini Models" || gemini.Week.UsedPct != 75 || gemini.Week.ResetsAt.IsZero() || gemini.Session.UsedPct != 12.5 {
+		t.Fatalf("unexpected Gemini quota: %+v", gemini)
+	}
+	if claude.Week.UsedPct != 0 || claude.Session != nil {
+		t.Fatalf("unknown limit should be omitted: %+v", claude)
+	}
+}
+
 func TestStatusIsCachedAndEnvScopedToAccount(t *testing.T) {
 	a, ft := newAgents(t)
 	ctx := context.Background()

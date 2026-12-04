@@ -95,6 +95,7 @@ export const useChats = defineStore("chats", {
     defaultModel: "",
     messages: {} as Record<string, ChatMessage[]>,
     busy: {} as Record<string, boolean>,
+    stopping: {} as Record<string, boolean>,
     lastBody: {} as Record<string, ChatStreamBody>,
     held: {} as Record<string, ChatPermission[]>,
   }),
@@ -178,6 +179,15 @@ export const useChats = defineStore("chats", {
             ? { taint_sources: a.taint_sources }
             : {}),
         }));
+    },
+    async stop(id: string) {
+      if (!this.busy[id] || this.stopping[id]) return;
+      this.stopping[id] = true;
+      try {
+        await api.post(`/api/v1/chats/${id}/stop`, {});
+      } finally {
+        this.stopping[id] = false;
+      }
     },
     async answerPermission(
       chatId: string,

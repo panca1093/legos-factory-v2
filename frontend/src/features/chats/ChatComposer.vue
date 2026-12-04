@@ -14,6 +14,7 @@ import {
   Plus,
   Shield,
   Sparkles,
+  Square,
   X,
 } from "lucide-vue-next";
 import Button from "../../components/ui/Button.vue";
@@ -33,6 +34,8 @@ import {
 const props = defineProps<{
   models: ChatModel[];
   busy?: boolean;
+  canStop?: boolean;
+  stopping?: boolean;
   readonly?: boolean;
   chatId?: string;
   ensureChat?: () => Promise<string>;
@@ -47,6 +50,7 @@ const emit = defineEmits<{
   send: [
     payload: { content: string; files: ChatUpload[]; persona_id?: string },
   ];
+  stop: [];
   error: [message: string];
 }>();
 const draft = ref(""),
@@ -124,7 +128,7 @@ function resize() {
   const el = ta.value;
   if (!el) return;
   el.style.height = "auto";
-  el.style.height = Math.min(el.scrollHeight, 200) + "px";
+  el.style.height = Math.min(el.scrollHeight, 240) + "px";
 }
 function submit() {
   if (!canSend.value) return;
@@ -450,10 +454,18 @@ defineExpose({
               />{{ p.name }}
             </button>
           </Popover>
-          <span v-if="picked" class="lg-hint" data-test="agent-model">{{
-            picked.model || "Default model"
-          }}</span>
-          <span v-if="picked" class="lg-hint" data-test="agent-permission"
+          <span
+            v-if="picked"
+            class="lg-hint ch-agent-meta"
+            data-test="agent-model"
+            :title="picked.model || 'Default model'"
+            >{{ picked.model || "Default model" }}</span
+          >
+          <span
+            v-if="picked"
+            class="lg-hint ch-agent-meta"
+            data-test="agent-permission"
+            :title="permissionLabel[picked.permission]"
             ><Shield
               class="icon"
               style="width: 12px; height: 12px; vertical-align: -2px"
@@ -513,6 +525,17 @@ defineExpose({
           </button>
         </Popover>
         <button
+          v-if="busy && canStop"
+          type="button"
+          class="ch-send ch-stop"
+          aria-label="Stop"
+          :disabled="stopping"
+          @click="emit('stop')"
+        >
+          <Square class="icon" />
+        </button>
+        <button
+          v-else
           type="button"
           class="ch-send"
           aria-label="Send"

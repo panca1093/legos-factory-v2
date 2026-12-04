@@ -7,11 +7,19 @@
 .lg-cmdk { display: flex; align-items: center; gap: 8px; height: 32px; width: 240px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--radius-full); background: var(--surface); color: var(--muted); font-size: 12px; }
 .lg-cmdk kbd { margin-left: auto; font: 11px var(--font-mono); border: 1px solid var(--line); border-radius: 5px; padding: 0 5px; }
 .lg-shell { display: grid; grid-template-columns: 256px minmax(0, 1fr) auto; min-height: 0; }
-.lg-side { display: flex; flex-direction: column; min-height: 0; padding: var(--space-3) var(--space-2); border-right: 1px solid var(--line); overflow-y: auto; }
+.lg-side { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: var(--space-3) var(--space-2); border-right: 1px solid var(--line); overflow: hidden auto; }
 .lg-side-label { display: flex; align-items: center; justify-content: space-between; font-size: 11px; font-weight: 600; color: var(--muted); padding: var(--space-3) var(--space-2) 6px; }
 .lg-space { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 8px; border: 0; border-radius: var(--radius-md); background: none; text-align: left; font-weight: 550; transition: background var(--dur-fast); }
 .lg-space:hover { background: var(--surface-2); }
-.lg-space .path { margin-left: auto; font: 11px var(--font-mono); color: var(--muted); }
+.lg-space .icon { flex: none; }
+.lg-space-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lg-space-chevron { flex: none; width: 12px; height: 12px; color: var(--muted); transition: transform var(--dur-fast) var(--ease-out); }
+.lg-space[aria-expanded="true"] .lg-space-chevron { transform: rotate(90deg); }
+.lg-space-row { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.lg-space-row .lg-space { flex: 1; min-width: 0; }
+.lg-side .lg-space-chat { display: grid; place-items: center; flex: none; width: 27px; height: 30px; color: var(--muted); border-radius: var(--radius-md); }
+.lg-side .lg-space-chat:hover, .lg-side .lg-space-chat:focus-visible { background: var(--surface-2); color: var(--accent); }
+.lg-space-chat svg { width: 14px; height: 14px; }
 .lg-threads { display: grid; gap: 1px; margin: 2px 0 6px 18px; padding-left: 8px; border-left: 1px solid var(--line); }
 .lg-thread-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: 0; border-radius: var(--radius-md); background: none; text-align: left; font-size: 13px; color: var(--muted); transition: background var(--dur-fast), color var(--dur-fast); }
 .lg-thread-row:hover { background: var(--surface-2); color: var(--ink); }
@@ -22,7 +30,7 @@
 .lg-agent-row .nm { font-weight: 600; font-size: 13px; }
 .lg-agent-row .st { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lg-avatar.sm { width: 26px; height: 26px; font-size: 11px; color: var(--emerald-950); }
-.lg-side-foot { margin-top: auto; display: grid; gap: 2px; padding-top: var(--space-3); border-top: 1px solid var(--line); }
+.lg-side-foot { margin-top: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; padding-top: var(--space-3); border-top: 1px solid var(--line); }
 .lg-main { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; }
 .lg-thread-head { display: flex; align-items: center; gap: var(--space-3); padding: 14px var(--space-6); border-bottom: 1px solid var(--line); }
 .lg-thread-head h1 { margin: 0; font: 500 19px/26px var(--font-display); }

@@ -13,6 +13,7 @@ import AgentRow from "./AgentRow.vue";
 import RolesTable from "./RolesTable.vue";
 
 defineProps<{
+  heading?: string;
   settings: Settings;
   editable: boolean;
   canWrite: boolean;
@@ -72,10 +73,8 @@ const copy = (text: string) => void navigator.clipboard?.writeText(text);
   <section id="agents" class="settings-section">
     <div class="sec-head">
       <div>
-        <h2>Agents</h2>
-        <p>
-          Agents found on this machine and the account each one signs in with.
-        </p>
+        <h2>{{ heading ?? "Agents" }}</h2>
+        <p>Harnesses found on this machine and the accounts they use.</p>
       </div>
       <div class="sec-actions">
         <span class="scope personal">Yours · only you see these</span>

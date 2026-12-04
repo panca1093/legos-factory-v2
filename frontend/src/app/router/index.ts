@@ -18,7 +18,9 @@ export const router = createRouter({
       name: "settings",
       beforeEnter: (to) => {
         if (to.params.page) return true;
-        if (to.query.section === "connections") return "/settings/mcp";
+        if (to.query.mcp_oauth)
+          return { path: "/settings/mcp", query: to.query };
+        if (to.query.section === "connections") return "/settings/integrations";
         if (to.hash === "#agents") return "/settings/harnesses";
         return true;
       },

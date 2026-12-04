@@ -14,6 +14,7 @@ import {
 import { useChats, type Chat } from "../../src/stores/chats";
 import { useFactory } from "../../src/stores/factory";
 import { usePersonas } from "../../src/stores/personas";
+import { useSession } from "../../src/stores/session";
 import type { Persona } from "../../src/types/workspace";
 
 const persona = (id: string, name: string, over: Partial<Persona> = {}) =>
@@ -209,6 +210,31 @@ describe("sidebar", () => {
     created_at: "",
     updated_at: "",
     ...over,
+  });
+
+  it("shows the space name once and keeps its location in the tooltip", async () => {
+    const w = await mountSidebar();
+    useFactory().projects = [
+      {
+        id: "prj1",
+        name: "loan-platform",
+        repo_url: "/code/loan-platform",
+      } as never,
+    ];
+    await flushPromises();
+    const space = w.get(".lg-space");
+    expect(space.text()).toBe("loan-platform");
+    expect(space.attributes("title")).toBe("/code/loan-platform");
+    w.unmount();
+  });
+
+  it("opens a new thread scoped to the chosen space", async () => {
+    useSession().user = { id: "u", name: "Tester", role: "OWNER" } as never;
+    const w = await mountSidebar();
+    const action = w.get('a[aria-label="Start a thread in Loan"]');
+    expect(action.attributes("href")).toBe("/start?space=prj1");
+    expect(w.get(".lg-space").attributes("aria-expanded")).toBe("false");
+    w.unmount();
   });
 
   it("orders Search, Tasks, Agents, Spaces, Factory", async () => {

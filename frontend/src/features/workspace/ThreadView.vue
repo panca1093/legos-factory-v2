@@ -302,8 +302,11 @@ onMounted(() => {
           :models="store.models"
           :personas="personas.personas"
           :busy="busy"
+          :can-stop="session.canWrite"
+          :stopping="!!store.stopping[chatId]"
           :readonly="!session.canWrite"
           @send="send"
+          @stop="store.stop(chatId).catch(fail)"
           @error="toast"
         />
       </div>

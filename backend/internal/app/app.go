@@ -56,7 +56,7 @@ type App struct {
 
 // Build resolves configuration, opens the database, wires domains and
 // constructs the HTTP server. It does not start background work.
-func Build(cfg *model.Config, log *slog.Logger) (*App, error) {
+func Build(cfg *model.Config, log *slog.Logger) (_ *App, err error) {
 	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
 		return nil, err
 	}
@@ -65,6 +65,11 @@ func Build(cfg *model.Config, log *slog.Logger) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer func() {
+		if err != nil {
+			_ = db.Close()
+		}
+	}()
 
 	bus := httpapi.NewBus()
 	woRepo := &store.WorkOrderRepo{DB: db}

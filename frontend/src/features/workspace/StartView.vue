@@ -84,13 +84,14 @@ onBeforeUnmount(() => {
 });
 
 function ensureChat() {
+  const projectId = space.value;
   return (started ??= store
     .create({
-      project_id: space.value,
+      project_id: projectId,
       ...(picked.value ? { persona_id: picked.value } : {}),
     })
     .then((c) => {
-      startedFor = space.value;
+      startedFor = projectId;
       return c.id;
     })
     .catch((e) => {
@@ -173,7 +174,10 @@ async function send(p: {
             :key="p.id"
             type="button"
             :aria-pressed="p.id === space"
-            @click="chooseSpace(p.id)"
+            @click="
+              router.replace({ query: { ...route.query, space: p.id } });
+              menu = false;
+            "
           >
             <Check
               class="icon"

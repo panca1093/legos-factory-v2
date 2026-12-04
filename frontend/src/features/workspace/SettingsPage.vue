@@ -2,7 +2,6 @@
 import { computed, onMounted, ref } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import { ArrowLeft, ArrowDown, ArrowUp } from "lucide-vue-next";
-import Button from "../../components/ui/Button.vue";
 import SearchField from "../../components/ui/SearchField.vue";
 import { useFactory } from "../../stores/factory";
 import { useSession } from "../../stores/session";
@@ -52,6 +51,7 @@ const nav = [
   { group: "Agents", id: "agents", label: "Agents" },
   { group: "Agents", id: "harnesses", label: "Harnesses and accounts" },
   { group: "Connections", id: "mcp", label: "MCP servers" },
+  { group: "Connections", id: "integrations", label: "Git and work tools" },
   { group: "Connections", id: "skills", label: "Skills" },
   { group: "Knowledge", id: "memory", label: "Memory" },
   { group: "Safety", id: "permissions", label: "Permissions" },
@@ -86,7 +86,6 @@ async function move(i: number, by: -1 | 1) {
 }
 onMounted(async () => {
   if (!personas.loaded) void personas.load();
-  void personas.loadHarnesses();
   void personas.loadTemplates();
   const [s, r] = await Promise.allSettled([
     factory.loadSettings(),
@@ -212,37 +211,9 @@ onMounted(async () => {
           </template>
 
           <template v-else-if="page === 'harnesses'">
-            <div class="lg-set-group">
-              <h2>Detected on this machine</h2>
-              <div class="lg-set-list">
-                <div
-                  v-for="h in personas.harnesses"
-                  :key="h.id"
-                  class="lg-set-row"
-                >
-                  <div class="txt">
-                    <b>{{ h.name }}</b><span
-                      >{{
-                        h.state === "signed_in"
-                          ? "Signed in"
-                          : h.state === "signed_out"
-                            ? "Not signed in"
-                            : "Not installed"
-                      }}
-                      · used by {{ h.used_by.join(", ") || "no agent" }}</span
-                    >
-                  </div>
-                  <Button small @click="personas.loadHarnesses()"
-                    >Check again</Button
-                  >
-                </div>
-                <div v-if="!personas.harnesses.length" class="lg-set-row">
-                  <div class="txt"><span>No harness list available.</span></div>
-                </div>
-              </div>
-            </div>
             <AgentsSection
               v-if="settings"
+              heading="Harnesses and accounts"
               :settings="settings"
               :editable="session.isAdmin"
               :can-write="session.canWrite"
@@ -252,7 +223,9 @@ onMounted(async () => {
           </template>
 
           <ConnectionsSection
-            v-else-if="page === 'mcp'"
+            v-else-if="page === 'mcp' || page === 'integrations'"
+            :key="page"
+            :view="page"
             :credentials-configured="runtime?.credentials_configured ?? true"
           />
 

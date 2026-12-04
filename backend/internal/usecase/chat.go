@@ -60,6 +60,8 @@ var (
 	ErrChatBudget = errors.New("budget exhausted; the workspace spending cap does not cover another agent run")
 	// ErrChatUnavailable means no harness can run chats read-only.
 	ErrChatUnavailable = errors.New("chat is unavailable: no agent runtime can run it read-only; use the ACP harness")
+	// ErrChatStopped means the user stopped the active turn.
+	ErrChatStopped = errors.New("stopped by user")
 )
 
 // Chat runs general conversations with a read-only agent, outside the
@@ -137,13 +139,14 @@ type Chat struct {
 	// Gen runs one cheap, tool-less model call; nil uses Harness.
 	Gen func(ctx context.Context, modelRef, prompt string) (model.AgentResult, error)
 
-	mu       sync.Mutex // busy, turns, ses, perms and allowAll
+	mu       sync.Mutex // busy, turns, ses, perms, allowAll, hubTurns and active
 	busy     map[string]bool
 	turns    int
 	ses      map[string]chatSession
 	perms    map[string]chatPerm            // pending permission requests by id
 	allowAll map[string]map[string]struct{} // chat id → mcp__server__tool the user allowed for the rest of the chat
 	hubTurns map[string]*hubTurn            // the turn running for a (chat, agent), which a hub call is gated by
+	active   map[string]*activeTurn         // active turn per chat, for user-initiated stop
 
 	lmu    sync.Mutex              // the model-list cache, never held while fetching
 	listed map[string]listedModels // by chat owner: each user's account offers its own models
@@ -153,6 +156,13 @@ type Chat struct {
 type chatPerm struct {
 	chatID string
 	answer chan string
+}
+
+type activeTurn struct {
+	cancel  context.CancelFunc
+	stopped bool
+	h       Harness
+	sesID   string
 }
 
 // chatSession is a kept harness session; sha is set when it reads the project checkout at that commit; mcp fingerprints the MCP selection it started with.
@@ -388,6 +398,65 @@ func (c *Chat) Delete(ctx context.Context, u *model.User, id string) error {
 	}
 	c.removeChatFiles(id)
 	return nil
+}
+
+// Stop cancels the active turn for the user's chat, if any.
+func (c *Chat) Stop(ctx context.Context, u *model.User, id string) error {
+	if _, err := c.own(ctx, u, id); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	at := c.active[id]
+	if at == nil {
+		c.mu.Unlock()
+		return nil
+	}
+	at.stopped = true
+	cancel, h, sesID := at.cancel, at.h, at.sesID
+	c.mu.Unlock()
+	cancel()
+	if h != nil && sesID != "" {
+		_ = h.Cancel(ctx, sesID)
+	}
+	return nil
+}
+
+func (c *Chat) setActiveTurn(id string, at *activeTurn) {
+	c.mu.Lock()
+	if c.active == nil {
+		c.active = map[string]*activeTurn{}
+	}
+	c.active[id] = at
+	c.mu.Unlock()
+}
+
+func (c *Chat) clearActiveTurn(id string, at *activeTurn) {
+	c.mu.Lock()
+	if c.active[id] == at {
+		delete(c.active, id)
+	}
+	c.mu.Unlock()
+}
+
+func (c *Chat) bindActiveSession(at *activeTurn, h Harness, sesID string) bool {
+	if at == nil {
+		return false
+	}
+	c.mu.Lock()
+	at.h, at.sesID = h, sesID
+	stopped := at.stopped
+	c.mu.Unlock()
+	return stopped
+}
+
+func (c *Chat) turnStopped(at *activeTurn) bool {
+	if at == nil {
+		return false
+	}
+	c.mu.Lock()
+	stopped := at.stopped
+	c.mu.Unlock()
+	return stopped
 }
 
 // AnswerPermission settles a pending writing tool call of the user's chat; decision is allow, allow_all or deny.
@@ -727,6 +796,9 @@ func (c *Chat) Send(ctx context.Context, u *model.User, id string, in ChatSend, 
 	gone := ctx.Done() // the caller left; a pending ask ends, the turn itself keeps running
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), chatTurnTimeout)
 	defer cancel()
+	at := &activeTurn{cancel: cancel}
+	c.setActiveTurn(id, at)
+	defer c.clearActiveTurn(id, at)
 	var g *turnGate
 	delivErr := errors.New("turn did not finish")
 	if c.Mail != nil {
@@ -819,7 +891,7 @@ func (c *Chat) Send(ctx context.Context, u *model.User, id string, in ChatSend, 
 	if acctFn != nil {
 		acct = acctFn(ctx, ch.UserID)
 	}
-	res, info, err := c.answer(ctx, gone, tch, persona, history, prompt, files, func(t string) {
+	res, info, err := c.answer(ctx, gone, at, tch, persona, history, prompt, files, func(t string) {
 		mu.Lock()
 		defer mu.Unlock()
 		if finished {
@@ -828,17 +900,23 @@ func (c *Chat) Send(ctx context.Context, u *model.User, id string, in ChatSend, 
 		streamed.WriteString(t)
 		emit(ChatEvent{Kind: "delta", Text: t})
 	}, send, g)
+	stopped := c.turnStopped(at)
+	if stopped {
+		c.forget(id)
+		err = ErrChatStopped
+	}
 	delivErr = err
-	_ = c.Store.Touch(ctx, id)
+	bg := context.WithoutCancel(ctx)
+	_ = c.Store.Touch(bg, id)
 	if c.Usage != nil && (res.TokensIn != 0 || res.TokensOut != 0 || res.CostMicros != 0) {
-		provider, modelID := SplitModelRef(c.resolve(ctx, tch))
+		provider, modelID := SplitModelRef(c.resolve(bg, tch))
 		rec := model.UsageRecord{
 			UserID: u.ID, Role: string(model.AgentChat), Provider: provider, Model: modelID,
 			TokensIn: res.TokensIn, TokensOut: res.TokensOut, CacheRead: res.CacheRead, CacheWrite: res.CacheWrite,
 			CostMicros: res.CostMicros, Source: res.CostSource,
 		}
 		acct.Stamp(&rec)
-		_ = c.Usage.Record(ctx, rec)
+		_ = c.Usage.Record(bg, rec)
 	}
 	if titled != nil {
 		var expired <-chan time.Time
@@ -864,7 +942,7 @@ func (c *Chat) Send(ctx context.Context, u *model.User, id string, in ChatSend, 
 		}
 	}
 	am := &model.ChatMessage{ChatID: id, Role: "assistant", PersonaID: personaID, Attachments: []model.ChatAttachment{}, CreatedAt: time.Now()}
-	am.Usage = info.usage(c.resolve(ctx, tch), res)
+	am.Usage = info.usage(c.resolve(bg, tch), res)
 	if acctFn != nil {
 		_, id := SplitModelRef(am.Usage.Model)
 		if acct.Models != nil {
@@ -875,19 +953,22 @@ func (c *Chat) Send(ctx context.Context, u *model.User, id string, in ChatSend, 
 			am.Usage.CostMicros = 0
 		}
 	} else if c.Served != nil {
-		am.Usage.ServedModel, am.Usage.ProviderHost = c.Served(ctx, ch.UserID, am.Usage.Model)
+		am.Usage.ServedModel, am.Usage.ProviderHost = c.Served(bg, ch.UserID, am.Usage.Model)
 	}
 	if err != nil {
 		am.Content, am.Error = partial(), err.Error()
+		if stopped && am.Content == "" && res.Text != "" {
+			am.Content = res.Text
+		}
 		if errors.Is(err, model.ErrToolCallAsText) {
 			am.Content = ""
 		}
-		_ = c.Store.AddMessage(ctx, am)
+		_ = c.Store.AddMessage(bg, am)
 		finish(ChatEvent{Kind: "error", Message: am, Error: am.Error})
 		return nil
 	}
 	am.Content = res.Text
-	if err := c.Store.AddMessage(ctx, am); err != nil {
+	if err := c.Store.AddMessage(bg, am); err != nil {
 		am.Error = "reply could not be saved: " + err.Error()
 		delivErr = err
 		finish(ChatEvent{Kind: "error", Message: am, Error: am.Error})
@@ -934,7 +1015,7 @@ func (c *Chat) otherKeeps(ch *model.Chat) bool {
 }
 
 // answer runs one turn; emit (guarded like onText) receives the "repo" and "step" events.
-func (c *Chat) answer(ctx context.Context, gone <-chan struct{}, ch *model.Chat, persona *model.Persona, history []model.ChatMessage, turn string, files []model.AgentAttachment, onText func(string), emit func(ChatEvent), g *turnGate) (model.AgentResult, *turnInfo, error) {
+func (c *Chat) answer(ctx context.Context, gone <-chan struct{}, at *activeTurn, ch *model.Chat, persona *model.Persona, history []model.ChatMessage, turn string, files []model.AgentAttachment, onText func(string), emit func(ChatEvent), g *turnGate) (model.AgentResult, *turnInfo, error) {
 	info := &turnInfo{}
 	for _, f := range files {
 		info.attachBytes += len(f.Data)
@@ -1115,6 +1196,9 @@ func (c *Chat) answer(ctx context.Context, gone <-chan struct{}, ch *model.Chat,
 		}
 	}
 	announced()
+	if c.bindActiveSession(at, h, ses.ID()) {
+		_ = h.Cancel(context.Background(), ses.ID())
+	}
 	res, err := h.Result(ctx, ses.ID())
 	if err != nil {
 		c.forget(ch.ID)
