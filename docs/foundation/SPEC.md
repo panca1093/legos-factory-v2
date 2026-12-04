@@ -1,5 +1,7 @@
 # legos-factory foundation — specification
 
+> **2026-12-04:** historical. The active specification is `docs/workspace/SPEC.md`. This document still describes the SDLC procedure (workspace stage 7), where F05 and F08–F11 apply.
+
 Status: draft, 2026-10-26. Decisions are in `ADR.md` (cited as F01…F13).
 
 ## 1. Goal

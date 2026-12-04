@@ -1,6 +1,6 @@
 # Position: legos as a human ↔ agent workspace
 
-Status: draft, from the 2026-12-04 brainstorm. Nothing here is built. It is the yardstick for the next designs and for which old ADRs still hold.
+Status: accepted, 2026-12-04 brainstorm and design review. Nothing here is built yet. The product spec is `SPEC.md`, the system design `ARCHITECTURE.md`, the build order `PLAN.md` (all in this folder). Architecture decisions are ADR-W01…W08 in `docs/foundation/ADR.md`.
 
 ## Why
 
@@ -8,147 +8,140 @@ Legos so far is a software factory: a work order goes through a state machine an
 
 What the owner wants now is wider. A conversation can be about anything: inspecting code, finding a validation, patching data, reviewing a PR, but also finance or content. It may end in an action or not. The person should not have to pick who to talk to. The software factory stays, because development work still needs it, but it is no longer the whole product.
 
+## Platform
+
+A **desktop application**, not a web app (ADR-W01). Wails v3 wraps the Go backend and the Vue frontend in a native webview, one process per machine, single owner. Unsigned builds through GitHub Releases. No browser tab, no hosted server.
+
+Measured on 2026-12-04 against Electron with the same app: `.app` 36 MB vs 283 MB, idle RSS 192 MB vs 412 MB, startup about 1 s for both. In a visible window, the Monaco editor and chat streaming work in both. Monaco diff failed in both because of an app CSS bug, fixed in PR #120.
+
 ## The model
 
 ```
 Workspace (legos)
-├── Room          = a folder or repository the user already has
+├── Agents        = persistent characters: soul + harness + permission level
+├── Spaces        = folders or repositories the user already has
 │   └── threads   ← conversations in that folder
-├── Agents        = persistent characters, each with a desk
-│   └── Desk      ← config the user sets inside the factory
-└── Factory       = the platform
-    ├── Accounts / harnesses   ← the user's own logged-in CLIs
-    ├── MCP connections        ← allowed per agent
-    ├── Skills catalog         ← installable per agent
-    ├── Memory                 ← MemoryOS concept, factory is the gatekeeper
-    ├── Mailbox + router       ← every cause of work goes through it
-    └── Procedures             ← the SDLC state machine is one of them
+├── Tasks         = (under construction) work that outlives one thread
+└── Factory       = the platform, shown as settings
+    ├── Harnesses and accounts   ← the user's own logged-in CLIs
+    ├── MCP servers              ← outside services, allowed per agent
+    ├── Skills                   ← installable per agent
+    ├── Memory                   ← per agent + personal, factory is the gatekeeper
+    ├── Permissions              ← defaults and the outside-content rule
+    ├── Mailbox + router         ← every cause of work goes through it (not a screen)
+    └── Procedures               ← the SDLC state machine is one of them
 ```
 
 ## Decisions
 
-### Rooms
-- A chat always opens from a folder or repository the user already has. The existing Add project flow is the entry point.
-- There is no built-in "home" room, and agents do not create rooms.
-- A room holds many threads, as the chat rail does today. Chat keeps working as it does now.
+### Spaces
+- A space is a folder or repository the user already has. "Room" was the brainstorm word; the product says **space**.
+- There is one way in: the start screen. Its space picker lists recent folders, then "Add folder as space…" and "Clone a repository…". New thread and new space are the same action.
+- There is no built-in home space, and agents do not create spaces.
+- A space holds many threads, as the chat rail does today.
 
-### Agents and desks
-- An agent is a character with a soul and a desk. It persists across conversations.
-- Every agent can do everything. There are no modes or hats (no Librarian/Builder split as a system rule).
-- The user sets up each desk inside the factory:
-
-| Desk field | Used for |
-|---|---|
-| Soul | persona and tone |
-| Scope (short text, e.g. "Go backend, data patching") | main input for the router |
-| Folders / repos: mounted, or borrowable | the router; what the agent may work in |
-| Harness + account + model | picked from the detected CLIs |
-| MCP connections allowed | permission, and a router signal |
-| Skills from the catalog | permission, and a router signal |
-| Permission level | full access / accept edits / ask approval |
-
-- Onboarding creates **one** all-round agent. It answers everything.
-- The current crew (Foreman, Architect, Builder, Inspector, Cataloger) become **templates** for adding an agent: a ready soul, scope and permission level the user then edits.
-- The technical roles `chat` and `pr_reviewer` (`backend/internal/model/agent.go`) disappear as roles: any agent chats, and PR review is work a desk can be set up for.
+### Agents
+- An agent is a character that persists across conversations: a **soul**, a **harness** (CLI, account, model) and a **permission level**. Optional: MCP servers and skills it may use.
+- **Agents are not tied to a folder.** No mounting or borrowing: an agent works in whichever space it is called into.
+- Every agent can do everything. There are no modes or hats.
+- Onboarding creates **one** all-round agent. Adding another agent uses the same form as the first, started from a template.
+- The crew (Foreman, Architect, Builder, Inspector, Cataloger) become **templates**: a ready soul and permission level the user edits.
+- **Souls are goal-driven by default.** The factory default and every template state: the goal (a result that can be checked), how the agent works (restate the request as a check, read before changing, smallest change that fully solves it, loop until the check passes, show the evidence), when to ask the owner, and what never to do.
+- The technical roles `chat` and `pr_reviewer` (`backend/internal/model/agent.go`) disappear as roles.
 
 ### Permission levels
 - **Full access**: acts without asking.
-- **Accept edits**: file edits in the room or desk go through; anything else that changes the world (push, PR, writing MCP calls, shell outside the allowlist) asks.
+- **Accept edits**: file edits in the space go through; anything else that changes the world (push, PR, writing MCP calls, shell outside the allowlist) asks.
 - **Ask approval**: every change asks.
-- An approval is a delivery held in the human's lane of the mailbox. The agent's turn ends; the approved work continues as a new delivery.
-- Content written by someone other than the user can never trigger an action without approval, whatever the desk's level. See [Hardening: outside content](#hardening-outside-content).
+- An approval is a delivery held in the human's lane of the mailbox. It shows **only in the thread**: a card where the agent stopped, an amber flag on the thread row in the sidebar, and the agent's status "Waiting for you". There is no approvals page.
+- Content written by someone other than the user can never trigger an action without approval, whatever the level. See below.
 
 ### Hardening: outside content
 
-Confirmed 2026-12-04. Goal: text that someone other than the user wrote cannot make an agent change anything without the user's approval, even on a full-access desk.
+Goal: text that someone other than the user wrote cannot make an agent change anything without the user's approval, even at full access.
 
 **What counts as outside content**
 - someone else's PR diff, review comments and description
-- pages fetched from the web
+- pages fetched from the web, and links attached in the composer
 - tickets, emails, chat messages pulled in through MCP or a gateway
 - results of MCP tools that read data from outside the machine
-- files in third-party repositories, and in any folder the user did not add as a room
+- files in third-party repositories, and in any folder the user did not add as a space
 - gateway messages from senders not on the allowlist
 
-The user's own chat messages, files in the user's own rooms and desks, and the factory's own records are trusted.
+The user's own messages and attachments, files in the user's own spaces, and the factory's own records are trusted.
 
 **Rules (enforced in code, not in the prompt)**
-1. **Origin on every delivery.** The mailbox stamps each delivery with its origin: `user`, `agent`, `schedule`, `gateway:<sender>`, `external`. A delivery from another agent inherits the lowest trust of the deliveries that caused it, so tainted work cannot be laundered through a teammate.
-2. **Taint per turn.** A turn becomes tainted when it starts from untrusted origin, or when any tool result in it is outside content. Tool classes are tagged once in the factory: a web fetch, a read-type MCP tool on an outside service, reading a path outside rooms and desks are taint sources. Taint never clears inside the turn.
-3. **Tainted turn → every change asks.** From the first tainted step on, any action that changes something (file write, shell outside the read-only allowlist, push, PR, writing MCP tool, `ask_agent` with an action request, memory write) becomes a held approval, whatever the desk level. Read and search stay free, so the agent can still investigate.
-4. **The approval shows why.** The approval card names the outside source that tainted the turn and the exact action, so the user decides with the evidence in view.
-5. **Memory writes from tainted turns are quarantined** and never reach the personal scope without review (same rule as Memory below).
-6. **Gateways are untrusted by default.** Only senders on the allowlist count as `user`; everything else is `gateway:<sender>`.
+1. **Origin on every delivery.** The mailbox stamps each delivery with its origin: `user`, `agent`, `schedule`, `gateway:<sender>`, `external`. A delivery from another agent inherits the lowest trust of the deliveries that caused it.
+2. **Taint per turn.** A turn becomes tainted when it starts from an untrusted origin, or when any tool result in it is outside content. Tool classes are tagged once in the factory. Taint never clears inside the turn.
+3. **Tainted turn → every change asks.** From the first tainted step on, any change (file write, shell outside the read-only allowlist, push, PR, writing MCP tool, `ask_agent` with an action request, memory write) becomes a held approval, whatever the level. Read and search stay free.
+4. **The approval shows why**: the outside source and its author, and the exact action.
+5. **Memory writes from tainted turns are quarantined.**
+6. **Gateways are untrusted by default.**
 7. **Audit.** Each turn records its origin, its taint sources and every approval decision.
 
-**Not covered:** a user who approves a harmful action shown on the card. The card makes that visible; it does not prevent it.
+**Not covered:** a user who approves a harmful action shown on the card.
 
 ### Routing
-The factory always answers through exactly one agent. There is no default agent. With one agent, routing is trivial. With more, the factory decides from the desk configs:
+The factory always answers through exactly one agent. There is no default agent. With one agent, routing is trivial. With more:
 
-1. **@mention** → that agent.
-2. **Sticky**: the thread's active agent keeps the message while the topic continues. The step 4 classifier also runs here, with a bonus for the active agent, so it only switches when another desk clearly fits better.
-3. **Room folder** belongs to exactly one desk → that agent.
-4. **Cheap LLM classifier** reads each desk's scope, skills and MCP and returns one agent id from a fixed list.
+1. **@mention** or the agent picker in the composer → that agent.
+2. **Sticky**: the thread's active agent keeps the message while the topic continues; the classifier runs with a bonus for the active agent.
+3. **Cheap LLM classifier** reads each agent's soul, skills and MCP servers and returns one agent id from a fixed list.
 
-Greetings and small talk use a static priority order.
+Greetings and small talk use a static priority order (Factory › Agents › Greeting order). The thread header names who answers and why ("matches 'Go backend' in Kai's soul").
 
-Mid-conversation, the active agent can call `ask_agent(agent, question)`. The factory delivers it through the mailbox. The answer can land in the room or in a side thread; both are allowed.
+Mid-conversation, the active agent can call `ask_agent(agent, question)`. The factory delivers it through the mailbox; the answer lands in the same thread with a join line.
 
 ### Mailbox
-One durable front door for every cause of work: the user, another agent, a schedule, a gateway. It follows OpenBot's design (`MyBook/wiki/learnings/ai-agents/openbot-architecture.md`, `openbot-implementation.md` §8): message vs delivery, lanes, retry only before the agent acted, crash reconcile by delivery id.
-
-Improvements over OpenBot proposed in the brainstorm (not yet decided one by one):
-- SQLite is the truth: enqueue = message + deliveries + idempotency receipt in one transaction. No in-memory state with hand-written rollback.
-- Typed messages (`Handoff`, `Finding`, `Question`, `Approval`, `Result`) with required fields, so a lost handoff becomes an error instead of a silent leak.
-- Guards in the mailbox, not in the prompt: hop limit, no task back to the sender, token budget per thread.
+One durable front door for every cause of work: the user, another agent, a schedule, a gateway. It follows OpenBot's design (message vs delivery, lanes, retry only before the agent acted, crash reconcile by delivery id), improved:
+- SQLite is the truth: enqueue = message + deliveries + idempotency receipt in one transaction.
+- Typed messages (`Question`, `Handoff`, `Finding`, `Approval`, `Result`) with required fields.
+- Guards in the mailbox, not in the prompt: hop limit 4, no task back to the sender; token use per thread recorded, not enforced, in v1.
 - An origin trust label on every delivery.
-- The `acted` bit per tool class: read-only calls do not count as acting, so more failures can retry or fail over.
+- The `acted` bit per tool class: read-only calls do not count as acting.
 
 ### Memory
-- Two scopes only: **per agent** and **personal** (per user). There is no room memory: what a room knows is its own files and thread history.
-- The MemoryOS concept (`Project/memoryos`) is **rewritten inside the factory**, not taken as a dependency, and **all of it is in v1**: scoped facts with reconciliation (add / replace / repeat), history (a replaced fact is closed, not deleted), single-valued predicates, expiring facts, self-edited blocks, knowledge pages with review, insights that go stale when a cited fact changes, the entity graph, quarantine of low-trust content, one-call saving with `related` facts, secret redaction, reranked recall, and background reflection.
-- Storage follows the factory database. Today that is **SQLite only** (`modernc.org/sqlite`, pure Go, no Postgres in the backend). If Postgres is ever added, vectors go to pgvector there.
-- On SQLite, vectors are stored as blobs and scored in Go, like `internal/kb` does now. `sqlite-vec` is a C extension and cannot be loaded into pure-Go `modernc` (to verify before design).
-- Agents write through MemoryOS tools; the factory owns the server, the scopes and the trust rules:
-  - an agent cannot write to another agent's scope
-  - writes to the personal scope are quarantined first
-  - content from an untrusted origin never passes
+- Two scopes only: **per agent** and **personal**. There is no space memory: a space knows its files and its threads.
+- The MemoryOS concept is **rewritten inside the factory**, all of it in v1 (scoped facts with reconciliation, history, single-valued predicates, expiry, blocks, pages with review, insights, entity graph, quarantine, one-call saving, secret redaction, reranked recall, reflection).
+- Storage is the factory's SQLite database (`modernc.org/sqlite`); vectors as blobs scored in Go. SQLite is the factory's own store, never an MCP server.
+- Semantic recall uses local multilingual ONNX models (multilingual-e5-small, bge-reranker-v2-m3 int8) through hugot's ONNX Runtime backend, loaded on demand and unloaded when idle (ADR-W06).
+- Agents write through memory tools; the factory owns scopes and trust: no writes to another agent's scope, personal writes are reviewed first, untrusted content never passes.
 
 ### Harness connection
-Must feel like Orca or herdr: no configuration. Scan PATH for `claude`, `codex`, `opencode`, `agy`, check each CLI's own login, and offer "Use" with one click; the model list comes from the CLI. No API-key form unless the user wants one. The four ACP adapters that exist today already use the local login.
+No configuration: scan PATH for `claude`, `codex`, `opencode`, `agy`, check each CLI's own login, offer "Use" with one click; models come from the CLI. API keys are an option under Factory › Harnesses and accounts.
+
+### Tasks
+A sidebar entry, **under construction**. It will hold work that outlives one thread: scheduled runs, work across spaces, SDLC procedure runs. Until it exists, everything starts from a thread.
 
 ### The software factory
-The work-order state machine stays, as a **procedure** an agent can start when work needs a reviewable, replayable change (plan → build → inspect → PR). Ordinary conversation never goes through it.
-
-The work order changes approach: it is no longer the front door. It becomes the record of one run of the SDLC procedure, started from a conversation.
+The work-order state machine stays as a **procedure** an agent can start when work needs a reviewable, replayable change (plan → build → inspect → PR), shipped as the `sdlc-procedure` skill. Ordinary conversation never goes through it. A work order is the record of one procedure run.
 
 ### What the old setup becomes
-- **Per-role accounts** → the account, harness and model on each agent's desk.
-- **Role playbooks** → skills from the catalog, installed per agent.
-- **Roles** → templates for new agents (see Agents and desks).
+- **Per-role accounts** → the harness, account and model of each agent.
+- **Role playbooks** → skills, installed per agent.
+- **Roles** → templates.
+- **Approvals page, Factory dashboard** → approval cards in threads, Factory settings.
 
 ## Effect on the foundation ADRs (`docs/foundation/ADR.md`)
 
 | ADR | Effect |
 |---|---|
-| F01 Factory-first, not a chat agent | **Reversed.** Conversation is the centre; the factory is a procedure |
-| F02 Roles map to profiles | **Replaced** by agents with desks; roles become templates |
+| F01 Factory-first, not a chat agent | **Superseded by W02.** Conversation is the centre; the factory is a procedure |
+| F02 Roles map to profiles | **Superseded by W03.** Agents with soul, harness and permission; roles become templates |
 | F03 One harness protocol (ACP) | Holds |
-| F04 Credentials: API keys or subscription tokens | Holds; subscription login via the CLI is the default path |
+| F04 Credentials: API keys or subscription tokens | Holds; the CLI's own login is the default path |
 | F05 Foreman loop confined by a state machine | Holds **inside the SDLC procedure only** |
 | F06 Store facts, derive status | Holds, and extends to the mailbox |
 | F07 Workspace volume, sandbox container | Already superseded by the local worktree model |
 | F08–F11 Verification, autonomy, failures, scope ends at PR | Hold **inside the SDLC procedure only** |
-| F12 Single owner, self-hosted | Holds |
+| F12 Single owner, self-hosted | Holds; the desktop app is the deployment |
 | F13 Walking skeleton first | Holds as a method |
 
 ## Open questions
 
-1. **Router model:** which account and model run the step 4 classifier, and what happens when no account is cheap?
-2. **Same room vs side thread:** who decides per call, the calling agent or a fixed rule?
-3. **Mailbox limits:** hop limit and per-thread budget values; whether each improvement above is in v1.
-4. **Local ONNX models from Go (spike first):** decided to run multilingual models locally, as MemoryOS does: `multilingual-e5-small` for embeddings and `bge-reranker-v2-m3` (int8 ONNX) for reranking, both downloaded on first use and pinned to a revision. To prove in a spike: the Go ONNX runtime needs CGO and the `onnxruntime` shared library (the backend is pure Go today), the XLM-R tokenizer in Go, model sizes on disk, and recall quality on Indonesian + English. Jev (TypeSafe) is not an option: the factory only uses its `/v1/systemone` judgment endpoint, and no embedding or rerank endpoint is known.
-5. **Migration:** how existing work orders, per-role accounts and playbooks move into the new shape (data, not direction: the direction is decided above).
-6. **Naming:** "Factory" now names the platform; does the product, the nav and the SDLC procedure need new names?
-7. **Gateways** (Discord first, from the earlier roadmap): when, and their default trust level.
+1. **Router model:** which account and model run the classifier, and what happens when no account is cheap?
+2. **Data directory:** does the desktop app reuse `~/.legos-factory` or start a fresh store (see `ARCHITECTURE.md` §Data)?
+3. **Migration:** how existing work orders, per-role accounts and playbooks move into the new shape.
+4. **Naming:** "Factory" names the platform settings; does the SDLC procedure need its own name?
+5. **Gateways** (Discord first): when, and their default trust level.
+6. **ONNX leftovers:** hugot's pure-Go XLM-R tokenizer is inexact (drift unmeasured); a quantised e5 is untried.

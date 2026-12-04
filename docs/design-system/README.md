@@ -61,6 +61,19 @@ Chat is an extra door into the factory, not a replacement for it. The factory ke
 
 Threads carry a **scope** (General, Factory, Research, Personal, Knowledge) shown as a coloured square in the list and a pill in the header. Context chips (a project, files, the web) sit above the text. The **ChatWorkspace** and **HomeDashboard** prototypes show these patterns working together.
 
+## Desktop shell
+
+Legos ships as a desktop app (Wails, macOS first). The **DesktopShell** pattern is its window: a 52px title bar (window controls, sidebar toggle, space / thread breadcrumb, agent panel toggle; no search there), a 256px sidebar, the thread, and an optional 328px agent panel that pushes the thread instead of covering it.
+
+- **Sidebar order:** Search (⌘K), Tasks, Agents, Spaces, and Factory (⌘,) at the foot. Tasks is under construction and says so with a "soon" tag.
+- **A space is a folder the person already has.** There is one way in: the start screen (from "+" next to Spaces or ⌘N). Its space picker lists recent folders, then "Add folder as space…" and "Clone a repository…". The start screen has a greeting, the composer, the picker under it, "Continue uncommitted work" when git has changes, and a few starters.
+- **Agents are not tied to a folder.** Each is a soul, a harness and a permission level, and works in whichever space it is called into. New agents are set up exactly like the first one; MCP servers and skills sit under Advanced.
+- **Souls are goal-driven by default.** The factory default and each template state the goal, how the agent works (restate the request as a check, read before changing, smallest change, loop until the check passes), what done means, and when to ask.
+- **Approvals live in the thread.** A **HeldApproval** card sits where the agent stopped, and the thread row in the sidebar carries an amber flag with the count. The agent's status reads "Waiting for you". There is no approvals page.
+- **An agent's turn has four parts** (**AgentReply**): thinking (collapsed, "Thought for 6s"), the work log (collapsed, "Ran 1 command, edited 2 files +48 −12", expanding to tool steps), the reply as plain text, and output cards for what it produced (code changes, a PR, an artifact).
+- **The composer** (**Composer**): attachments as chips above the text; "+" for files, photos, screenshots, a file from the space or a link; the agent picker (Auto lets Legos choose); model and effort; permission level; dictation; send.
+- **Factory is a settings screen** (**SettingsPage**): "Back to app", a settings search, grouped nav, and plain rows (title, one-line description, one control). MCP servers are outside services only; the factory's own SQLite database is not one.
+
 ## Iconography
 
 1.7px-stroke outline icons on a 24px grid with round caps and joins, drawn in `currentColor`. They ship in bundle.js as `Legos.icon(name)` (home, chat, factory, book, search, bell, plus, send, check, clock, shield, spark, globe, code, doc, sheet…). In KPI labels they sit in a 28px outlined square. The **brick crew** (Crew asset group) are the agents’ faces: Foreman, Architect, Builder, Inspector, Cataloger. They are copied unchanged from `BrickBot.vue`.

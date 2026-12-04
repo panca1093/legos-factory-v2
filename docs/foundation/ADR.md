@@ -8,7 +8,11 @@ Reference system: [OrchestratorInc/agent-orchestrator](https://github.com/Orches
 ("AO", originally ComposioHQ's open-source `ao`, Go daemon, Apache-2.0). We borrow its
 ideas, not its code.
 
+**2026-12-04:** the product became a human ↔ agent workspace (`docs/workspace/POSITION.md`). ADR-W01…W08 at the end of this file record that; F01 and F02 are superseded, and F05, F08–F11 apply only inside the SDLC procedure.
+
 ## ADR-F01: Factory-first lean rebuild, not a fork and not a chat agent
+
+> Superseded by ADR-W02 (2026-12-04).
 
 **Decision:** rebuild the foundation around a concrete SDLC line (work order → spec → plan
 → build → inspect → verify → PR). Use AO's model (session = agent + worktree + runtime;
@@ -23,6 +27,8 @@ factory fights its design.
 adapters) and keep them small.
 
 ## ADR-F02: Roles map to profiles; model choice is the user's
+
+> Superseded by ADR-W03 (2026-12-04).
 
 **Decision:**
 - *Role* = prompt + tool policy (deny by default, lesson #3) + context pack.
@@ -177,3 +183,65 @@ Cataloger, reaching a real PR with CI green.
 
 **Why:** two earlier runs of the current factory never reached a PR. End-to-end proof
 comes before parallelism and policy.
+
+---
+
+# Workspace decisions (2026-12-04)
+
+Context: `docs/workspace/POSITION.md`. Product: `docs/workspace/SPEC.md`. Design: `docs/workspace/ARCHITECTURE.md`.
+
+## ADR-W01: A desktop app built with Wails v3
+
+**Decision:** Legos ships as a macOS desktop app. Wails v3 runs the Go backend in the same process and shows the Vue UI in the system webview (WKWebView). Releases are unsigned builds on GitHub Releases. No browser version, no hosted server.
+
+**Why:** measured against Electron with the same app on 2026-12-04: `.app` 36 MB vs 283 MB, idle RSS 192 MB vs 412 MB, startup about 1 s for both; Monaco, diff and chat streaming work in a visible WKWebView window. Native UI without a webview would mean rewriting the whole frontend.
+
+**Consequence:** CGO builds with Xcode; a visible-window check before releases (a locked screen suspends WebKit).
+
+## ADR-W02: Conversation first; the factory is a procedure
+
+**Decision:** the centre of the product is a thread in a space between the owner and their agents, about any subject. The SDLC work-order line is one procedure an agent can start from a thread; a work order is the record of one run.
+
+**Why:** the owner's work is wider than software changes (inspection, data patching, review, finance, content). Supersedes F01.
+
+## ADR-W03: Agents are a soul, a harness and a permission level
+
+**Decision:**
+- An agent persists across conversations and is defined by a soul (goal-driven text), a harness (CLI, account, model) and a permission level (full access, accept edits, ask approval), plus optional MCP servers and skills.
+- Agents are not tied to folders; they work in the space they are called into.
+- There are no modes or hats; every agent can do everything.
+- The crew roles become templates. Onboarding creates one all-round agent.
+
+**Why:** fixed roles made the agents lifeless and the per-role accounts and playbooks hard to manage. Supersedes F02.
+
+## ADR-W04: One mailbox for every cause of work, with SQLite as the truth
+
+**Decision:** user messages, agent-to-agent questions, approvals and later schedules and gateways all become typed messages and deliveries in a durable mailbox. Enqueue is one transaction (message, deliveries, receipt). Guards (hop limit 4, no task back to the sender) and an origin trust label live in the mailbox, not the prompt. Retry only before the agent acted; reconcile by delivery id after a crash.
+
+**Why:** OpenBot's design, with its in-memory state and hand-written rollback replaced by the database, and with typed messages to stop the handoff leaks seen in the factory. Extends F06.
+
+## ADR-W05: Outside content cannot cause a change without the owner
+
+**Decision:** every delivery carries an origin; a turn that starts from, or reads, outside content is tainted; in a tainted turn every change becomes a held approval whatever the agent's level. Approvals appear only in the thread (card, thread flag, agent status). Memory writes from tainted turns are quarantined. All of it is enforced in the tool gate and mailbox.
+
+**Why:** agents read PRs, tickets and web pages written by others; prompt rules alone do not stop instruction injection.
+
+## ADR-W06: Memory lives in the factory database, with local multilingual models
+
+**Decision:** the MemoryOS concept is rewritten inside the backend, all features in v1, on the factory's SQLite database (vectors as blobs scored in Go). Two scopes: per agent and personal. Semantic recall uses multilingual-e5-small and bge-reranker-v2-m3 (int8) through hugot's ONNX Runtime backend, loaded on demand and unloaded when idle.
+
+**Why:** spike 2026-12-04: recall top-3 on a mixed Indonesian/English set went from 4/8 (BM25) to 8/8 (e5 + rerank); ONNX Runtime embeds 32 sentences in 136 ms and reranks 20 pairs in 585 ms; the pure-Go backend reranks in 11.4 s, too slow. No hosted embedding API is needed.
+
+**Consequence:** about 1.6 GB RSS while both models are loaded; a 22.5 MB runtime library bundled in the app.
+
+## ADR-W07: The factory routes; one agent answers
+
+**Decision:** each user message is answered by exactly one agent, chosen by an explicit mention or pick, else by stickiness to the thread's active agent, else by a cheap classifier over the agents' souls, skills and MCP servers. There is no default agent; small talk uses a greeting order. Agents call each other with `ask_agent` through the mailbox.
+
+**Why:** the owner should not have to choose whom to talk to, and a lead persona that delegates adds a hop and a single point of failure.
+
+## ADR-W08: `master` is the workspace trunk
+
+**Decision:** the workspace is built on a long-lived `master` branch cut from `main` on 2026-12-04. Stage work lands on `master` through PRs; docs may be committed to it directly. `main` keeps the web app and takes hotfixes only. At cutover `master` becomes the default branch.
+
+**Why:** the workspace replaces the web app's shape (desktop, new model); a separate trunk keeps the web app shippable meanwhile.

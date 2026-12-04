@@ -1,5 +1,7 @@
 # legos-factory foundation — task plan
 
+> **2026-12-04:** historical. The active plan is `docs/workspace/PLAN.md`. This document still describes the SDLC procedure (workspace stage 7), where F05 and F08–F11 apply.
+
 Status: draft, 2026-10-26. Implements `SPEC.md`; decisions in `ADR.md`.
 Each milestone ends with a verifiable check. A milestone does not start until the
 previous one's check passes.
