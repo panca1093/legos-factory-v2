@@ -79,6 +79,13 @@ func run() (err error) {
 		Width: 1320, Height: 860, MinWidth: 880, MinHeight: 620,
 		Mac: application.MacWindow{TitleBar: application.MacTitleBarHiddenInset},
 	})
+	// The page has no Wails runtime, so tell it about full screen: the window buttons it leaves room for disappear there.
+	window.OnWindowEvent(events.Mac.WindowWillEnterFullScreen, func(*application.WindowEvent) {
+		window.ExecJS(`document.documentElement.dataset.fullscreen = "1"`)
+	})
+	window.OnWindowEvent(events.Mac.WindowWillExitFullScreen, func(*application.WindowEvent) {
+		window.ExecJS(`delete document.documentElement.dataset.fullscreen`)
+	})
 	launchURL := desktop.LaunchURL()
 	failed := make(chan error, 2)
 	var start sync.Once

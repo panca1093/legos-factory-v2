@@ -126,3 +126,6 @@
 .lg-side-icons .lg-tb-btn { color: var(--muted); }
 .lg-settings-wrap .lg-titlebar.native { padding-left: 84px; }
 .lg-tb-name { margin-right: 8px; font: 600 14px/1 var(--font-display); color: var(--ink); letter-spacing: -0.01em; user-select: none; }
+html[data-fullscreen] .lg-titlebar.native .lg-tb-lead { padding-left: var(--space-3); }
+html[data-fullscreen] .lg-settings-wrap .lg-titlebar.native { padding-left: var(--space-3); }
+.lg-tb-btn:disabled { opacity: 0.35; cursor: default; background: none; }

@@ -11,11 +11,7 @@ import AgentsSection from "../settings/AgentsSection.vue";
 import ConnectionsSection from "../settings/ConnectionsSection.vue";
 import SkillsSection from "../settings/SkillsSection.vue";
 import "../settings/settings.css";
-import {
-  dragWindow,
-  fullscreen,
-  nativeBridge,
-} from "../../app/layouts/windowDrag";
+import { dragWindow, nativeBridge } from "../../app/layouts/windowDrag";
 import { permissionLabel } from "./workspace";
 
 const factory = useFactory(),
@@ -106,7 +102,7 @@ onMounted(async () => {
   <div class="lg lg-settings-wrap">
     <header
       class="lg-titlebar"
-      :class="{ native: !!nativeBridge && !fullscreen }"
+      :class="{ native: !!nativeBridge }"
       @mousedown="dragWindow"
     >
       <RouterLink to="/" class="lg-btn ghost small"

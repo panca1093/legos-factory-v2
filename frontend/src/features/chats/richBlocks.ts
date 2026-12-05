@@ -118,23 +118,28 @@ async function renderDiagram(pre: HTMLElement, lang: string) {
   bar.append(showCode, copy);
 }
 
+// Dragged columns keep a fixed width; the last column takes what is left, so the table never leaves a gap.
 function resizableColumns(table: HTMLTableElement) {
   const heads = [...table.querySelectorAll<HTMLTableCellElement>("thead th")];
-  heads.slice(0, -1).forEach((th) => {
+  const sized = heads.slice(0, -1);
+  const fit = () =>
+    (table.style.minWidth = `${sized.reduce((n, h) => n + parseFloat(h.style.width), 0) + 120}px`);
+  sized.forEach((th) => {
     const grip = document.createElement("span");
     grip.className = "md-col-grip";
     grip.title = "Drag to resize, double-click to reset";
     grip.addEventListener("pointerdown", (e) => {
       e.preventDefault();
       if (table.style.tableLayout !== "fixed") {
-        heads.forEach((h) => (h.style.width = `${h.offsetWidth}px`));
+        sized.forEach((h) => (h.style.width = `${h.offsetWidth}px`));
         table.style.tableLayout = "fixed";
+        fit();
       }
       const start = e.clientX,
-        from = th.offsetWidth;
+        from = parseFloat(th.style.width);
       const move = (ev: PointerEvent) => {
         th.style.width = `${Math.max(48, from + ev.clientX - start)}px`;
-        table.style.width = `${heads.reduce((n, h) => n + h.offsetWidth, 0)}px`;
+        fit();
       };
       const up = () => {
         window.removeEventListener("pointermove", move);
@@ -144,8 +149,8 @@ function resizableColumns(table: HTMLTableElement) {
       window.addEventListener("pointerup", up);
     });
     grip.addEventListener("dblclick", () => {
-      heads.forEach((h) => (h.style.width = ""));
-      table.style.tableLayout = table.style.width = "";
+      sized.forEach((h) => (h.style.width = ""));
+      table.style.tableLayout = table.style.minWidth = "";
     });
     th.append(grip);
   });

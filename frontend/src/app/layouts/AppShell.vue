@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { RouterView, useRoute, useRouter } from "vue-router";
-import { PanelLeft, PanelRight } from "lucide-vue-next";
+import { ArrowLeft, ArrowRight, PanelLeft, PanelRight } from "lucide-vue-next";
 import { inMonaco } from "./inMonaco";
 import { useFactory } from "../../stores/factory";
 import { useChats } from "../../stores/chats";
@@ -16,7 +16,7 @@ import IconButton from "../../components/ui/IconButton.vue";
 import Toast from "../../components/ui/Toast.vue";
 import CommandPalette from "./CommandPalette.vue";
 import ShellSidebar from "./ShellSidebar.vue";
-import { dragWindow, fullscreen, nativeBridge } from "./windowDrag";
+import { dragWindow, nativeBridge } from "./windowDrag";
 import ThreadTabs from "../../features/workspace/ThreadTabs.vue";
 
 const factory = useFactory(),
@@ -28,6 +28,15 @@ const factory = useFactory(),
 useTheme();
 const error = ref("");
 
+// vue-router keeps the neighbouring entries in history.state, so these follow every navigation.
+const canBack = ref(false),
+  canForward = ref(false);
+const syncHistory = () => {
+  canBack.value = !!window.history.state?.back;
+  canForward.value = !!window.history.state?.forward;
+};
+syncHistory();
+const stopHistory = router.afterEach(syncHistory);
 const isThread = computed(() => route.name === "thread");
 const inProject = computed(() => /^\/projects\/[^/]+/.test(route.path));
 const bare = computed(() => !!route.meta.bare);
@@ -77,14 +86,17 @@ onMounted(async () => {
   ) as PromiseRejectedResult | undefined;
   if (bad) error.value = (bad.reason as Error).message;
 });
-onBeforeUnmount(() => document.removeEventListener("keydown", shortcut));
+onBeforeUnmount(() => {
+  document.removeEventListener("keydown", shortcut);
+  stopHistory();
+});
 </script>
 <template>
   <a class="skip" href="#main">Skip to content</a>
   <div class="lg-app">
     <header
       class="lg-titlebar"
-      :class="{ native: !!nativeBridge && !fullscreen }"
+      :class="{ native: !!nativeBridge }"
       @mousedown="dragWindow"
     >
       <div class="lg-tb-lead" :class="{ side: ui.sideOpen.value }">
@@ -95,6 +107,20 @@ onBeforeUnmount(() => document.removeEventListener("keydown", shortcut));
           :aria-pressed="ui.sideOpen.value"
           @click="ui.sideOpen.value = !ui.sideOpen.value"
           ><PanelLeft class="icon"
+        /></IconButton>
+        <IconButton
+          class="lg-tb-btn"
+          label="Back"
+          :disabled="!canBack"
+          @click="router.back()"
+          ><ArrowLeft class="icon"
+        /></IconButton>
+        <IconButton
+          class="lg-tb-btn"
+          label="Forward"
+          :disabled="!canForward"
+          @click="router.forward()"
+          ><ArrowRight class="icon"
         /></IconButton>
       </div>
       <ThreadTabs v-if="ui.tabs.value.length" />
