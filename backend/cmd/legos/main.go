@@ -80,12 +80,17 @@ func run() (err error) {
 		Mac: application.MacWindow{TitleBar: application.MacTitleBarHiddenInset},
 	})
 	// The page has no Wails runtime, so tell it about full screen: the window buttons it leaves room for disappear there.
-	window.OnWindowEvent(events.Mac.WindowWillEnterFullScreen, func(*application.WindowEvent) {
-		window.ExecJS(`document.documentElement.dataset.fullscreen = "1"`)
-	})
-	window.OnWindowEvent(events.Mac.WindowWillExitFullScreen, func(*application.WindowEvent) {
-		window.ExecJS(`delete document.documentElement.dataset.fullscreen`)
-	})
+	setFullscreen := func(on bool) {
+		if on {
+			window.ExecJS(`document.documentElement.dataset.fullscreen = "1"`)
+		} else {
+			window.ExecJS(`delete document.documentElement.dataset.fullscreen`)
+		}
+	}
+	window.OnWindowEvent(events.Mac.WindowWillEnterFullScreen, func(*application.WindowEvent) { setFullscreen(true) })
+	window.OnWindowEvent(events.Mac.WindowWillExitFullScreen, func(*application.WindowEvent) { setFullscreen(false) })
+	// A reload loses the flag; the page announces itself again, so send the current state back.
+	window.OnWindowEvent(events.Common.WindowRuntimeReady, func(*application.WindowEvent) { go setFullscreen(window.IsFullscreen()) })
 	launchURL := desktop.LaunchURL()
 	failed := make(chan error, 2)
 	var start sync.Once

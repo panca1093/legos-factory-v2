@@ -12,3 +12,6 @@ export function dragWindow(e: MouseEvent) {
     e.detail === 2 ? "wails:drag:doubleclick" : "wails:drag",
   );
 }
+
+// Wails holds back the JS it sends a page (such as the full screen flag) until the page says its runtime is ready.
+nativeBridge?.postMessage("wails:runtime:ready");
