@@ -1,10 +1,22 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { RouterLink, useRoute } from "vue-router";
-import { Folder, ListChecks, Plus, Search, Settings } from "lucide-vue-next";
+import {
+  ChevronRight,
+  Folder,
+  Moon,
+  ListChecks,
+  MessageSquarePlus,
+  Plus,
+  Search,
+  Settings,
+  Sun,
+} from "lucide-vue-next";
+import { useTheme } from "../../composables/useTheme";
 import { useChats, type Chat } from "../../stores/chats";
 import { useFactory } from "../../stores/factory";
 import { usePersonas } from "../../stores/personas";
+import { useSession } from "../../stores/session";
 import { useWorkspaceUi } from "../../composables/workspaceUi";
 import { chatTitle } from "../../features/chats/chatUtils";
 import {
@@ -18,6 +30,7 @@ import UsageCard from "./UsageCard.vue";
 const chats = useChats(),
   factory = useFactory(),
   personas = usePersonas(),
+  session = useSession(),
   route = useRoute(),
   ui = useWorkspaceUi();
 const LIMIT = 8;
@@ -47,7 +60,7 @@ const spaces = computed(() => {
   const list = factory.projects.map((p) => ({
     id: p.id,
     name: p.name,
-    path: p.repo_url.split("/").filter(Boolean).pop() ?? "",
+    path: p.repo_url,
     chats: by.get(p.id) ?? [],
   }));
   const loose = by.get(GENERAL_SPACE);
@@ -65,11 +78,17 @@ function status(p: { id: string; status: string }) {
   if (mine.some((c) => chats.busy[c.id])) return "working";
   return p.status === "ready" ? "idle" : p.status;
 }
-const statusText: Record<string, string> = {
-  working: "Working",
-  waiting: "Waiting for you",
-  idle: "Ready",
-};
+function statusLabel(p: { id: string; status: string }) {
+  const mine = chats.chats.filter((c) => c.persona_id === p.id);
+  if (mine.some((c) => pending(c))) return "Waiting for you";
+  const active = mine.find((c) => chats.busy[c.id]);
+  if (active) {
+    const sp = factory.projects.find((pr) => pr.id === active.project_id);
+    return sp ? `Working in ${sp.name}` : "Working";
+  }
+  return p.status === "ready" ? "Ready" : p.status;
+}
+const { theme, toggleTheme } = useTheme();
 </script>
 <template>
   <aside class="lg-side" aria-label="Workspace">
@@ -116,7 +135,7 @@ const statusText: Record<string, string> = {
         >
         <span class="tx"
           ><span class="nm">{{ p.name }}</span
-          ><span class="st">{{ statusText[status(p)] ?? "Ready" }}</span></span
+          ><span class="st">{{ statusLabel(p) }}</span></span
         >
         <i class="lg-sdot" :class="status(p)" aria-hidden="true"></i>
       </RouterLink>
@@ -141,16 +160,28 @@ const statusText: Record<string, string> = {
     </div>
     <div class="lg-side-group">
       <template v-for="s in spaces" :key="s.id">
-        <button
-          type="button"
-          class="lg-space"
-          :class="{ on: activeSpace === s.id }"
-          :aria-expanded="isOpen(s.id)"
-          @click="toggled[s.id] = !isOpen(s.id)"
-        >
-          <Folder class="icon" aria-hidden="true" />{{ s.name
-          }}<span class="path">{{ s.path }}</span>
-        </button>
+        <div class="lg-space-row">
+          <button
+            type="button"
+            class="lg-space"
+            :class="{ on: activeSpace === s.id }"
+            :aria-expanded="isOpen(s.id)"
+            :title="s.path || s.name"
+            @click="toggled[s.id] = !isOpen(s.id)"
+          >
+            <Folder class="icon" aria-hidden="true" />
+            <span class="lg-space-name">{{ s.name }}</span>
+            <ChevronRight class="lg-space-chevron" aria-hidden="true" />
+          </button>
+          <RouterLink
+            v-if="session.canWrite && s.id !== GENERAL_SPACE"
+            :to="{ path: '/start', query: { space: s.id } }"
+            class="lg-space-chat"
+            :aria-label="`Start a thread in ${s.name}`"
+            :title="`Start a thread in ${s.name}`"
+            ><MessageSquarePlus aria-hidden="true"
+          /></RouterLink>
+        </div>
         <div v-if="isOpen(s.id)" class="lg-threads">
           <RouterLink
             v-for="c in shown(s.id, s.chats)"
@@ -187,16 +218,34 @@ const statusText: Record<string, string> = {
         </div>
       </template>
       <p v-if="!spaces.length" class="lg-hint" style="padding: 4px 8px">
-        Add a folder as a space to start.
+        No spaces yet. Pick a folder under the composer.
       </p>
     </div>
 
     <div class="lg-side-foot">
-      <RouterLink to="/settings" class="lg-side-nav" active-class="on"
-        ><Settings class="icon" aria-hidden="true" />Factory<span class="lg-kbd"
-          ><kbd>⌘</kbd><kbd>,</kbd></span
-        ></RouterLink
-      >
+      <div class="lg-side-icons">
+        <RouterLink
+          to="/settings"
+          class="lg-tb-btn"
+          active-class="on"
+          aria-label="Settings"
+          title="Settings (⌘,)"
+          ><Settings class="icon" aria-hidden="true"
+        /></RouterLink>
+        <button
+          type="button"
+          class="lg-tb-btn"
+          aria-label="Switch theme"
+          :title="theme === 'light' ? 'Dark theme' : 'Light theme'"
+          @click="toggleTheme"
+        >
+          <Moon v-if="theme === 'light'" class="icon" aria-hidden="true" /><Sun
+            v-else
+            class="icon"
+            aria-hidden="true"
+          />
+        </button>
+      </div>
       <UsageCard />
     </div>
   </aside>

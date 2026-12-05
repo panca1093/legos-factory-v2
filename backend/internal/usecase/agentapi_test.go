@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -521,5 +522,38 @@ func TestKeyNeverReachesLogs(t *testing.T) {
 	}
 	if strings.Contains(buf.String(), testKey) {
 		t.Fatalf("the key reached the logs: %s", buf.String())
+	}
+}
+
+func TestPersonaPinnedAccountRunsWithoutActivating(t *testing.T) {
+	a := sealedAgents(t)
+	ctx := context.Background()
+	u := &model.User{ID: "u1"}
+	in := deepseekInput()
+	n, err := a.CreateAccount(ctx, u, "claude", "DeepSeek", &in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, _, acct, err := a.PersonaEnv(ctx, "claude", "u1", n.Account.ID)
+	if err != nil || acct.AccountID != n.Account.ID || acct.Host != "api.deepseek.com" {
+		t.Fatalf("pinned: %v %+v", err, acct)
+	}
+	if !slices.Contains(env, "ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic") {
+		t.Fatal("pinned account env lacks the provider")
+	}
+	if _, _, acct, _ = a.PersonaEnv(ctx, "claude", "u1", ""); acct.AccountID != SystemAccountID {
+		t.Fatalf("unpinned agent must keep the default account, got %+v", acct)
+	}
+	ps := &Personas{Store: &store.PersonaRepo{DB: a.Store.(*store.AgentAccountRepo).DB}, Agents: a}
+	if _, err := ps.Create(ctx, u, PersonaInput{Name: "Kai", Template: "default", Harness: "codex", Account: n.Account.ID}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a Claude account on a Codex agent must be rejected: %v", err)
+	}
+	p, err := ps.Create(ctx, u, PersonaInput{Name: "Dee", Template: "default", Harness: "claude", Account: n.Account.ID})
+	if err != nil || p.Account != n.Account.ID {
+		t.Fatalf("create pinned: %v %+v", err, p)
+	}
+	codex := "codex"
+	if p, err = ps.Update(ctx, u, p.ID, PersonaPatch{Harness: &codex}); err != nil || p.Account != "" {
+		t.Fatalf("switching harness must drop the account: %v %+v", err, p)
 	}
 }

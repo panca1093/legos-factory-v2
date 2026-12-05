@@ -1,15 +1,27 @@
 <script setup lang="ts">
-import { computed } from "vue";
-import { ChevronRight, GitPullRequest, RotateCw } from "lucide-vue-next";
+import { computed, ref, watch } from "vue";
+import {
+  Check,
+  ChevronRight,
+  GitPullRequest,
+  Lightbulb,
+  RotateCw,
+  X,
+} from "lucide-vue-next";
 import type { ChatMessage } from "../../stores/chats";
 import type { ChatPermissionDecision } from "../../types/api";
 import type { Persona } from "../../types/workspace";
-import { renderMarkdownCached, stepLine } from "../chats/chatUtils";
+import { renderMarkdownCached } from "../chats/chatUtils";
+import { enhance } from "../chats/richBlocks";
 import HeldApproval from "./HeldApproval.vue";
+import { usePersonas } from "../../stores/personas";
 import {
   initial,
   personaColor,
+  modelLabel,
   pullRequestLink,
+  runsOn,
+  stepLabel,
   workSummary,
 } from "./workspace";
 
@@ -24,6 +36,16 @@ defineEmits<{
   retry: [];
 }>();
 
+const personas = usePersonas();
+const md = ref<HTMLElement>();
+// Diagrams and column grips are added once the reply stops streaming, so a half-written block never flickers.
+watch(
+  () => [props.message.pending, props.message.content, md.value] as const,
+  ([pending]) => {
+    if (!pending) enhance(md.value);
+  },
+  { flush: "post", immediate: true },
+);
 const steps = computed(() => props.message.steps ?? []);
 const summary = computed(() => workSummary(steps.value));
 const pr = computed(() => pullRequestLink(props.message.content));
@@ -44,9 +66,18 @@ const waiting = computed(
       >{{ initial(persona?.name ?? "A") }}</span
     >
     <div class="lg-turn">
+      <div v-if="persona" class="lg-turn-who">
+        <b>{{ persona.name }}</b>
+        <span class="lg-hint"
+          >· {{ runsOn(persona, personas.harnesses)
+          }}<template v-if="message.usage?.model || persona.model">
+            · {{ modelLabel(message.usage?.model || persona.model) }}</template
+          ></span
+        >
+      </div>
       <details v-if="message.thinking" class="lg-think" data-test="thinking">
         <summary>
-          <ChevronRight class="icon" aria-hidden="true" />{{
+          <Lightbulb class="icon lg-think-ico" aria-hidden="true" />{{
             message.pending ? "Thinking" : "Thought"
           }}
         </summary>
@@ -59,27 +90,46 @@ const waiting = computed(
         data-test="worklog"
       >
         <summary>
-          <ChevronRight class="icon" aria-hidden="true" /><span
-            data-test="worklog-summary"
-            >{{ summary || `Used ${steps.length} tools` }}</span
-          >
+          <span data-test="worklog-summary">{{
+            summary || `Used ${steps.length} tools`
+          }}</span><ChevronRight class="icon lg-chev" aria-hidden="true" />
         </summary>
         <div class="steps">
           <div
             v-for="(s, i) in steps"
             :key="i"
             class="lg-step"
-            :class="{ failed: s.failed }"
+            :class="{
+              failed: s.failed,
+              done: !s.failed && !(message.pending && i === steps.length - 1),
+              running: !s.failed && message.pending && i === steps.length - 1,
+            }"
           >
-            <span v-if="s.class" class="cls">{{
-              s.class.replace("_", " ")
-            }}</span>
-            <span>{{ stepLine(s) }}</span>
+            <span class="lg-step-dot" aria-hidden="true">
+              <X v-if="s.failed" class="icon" />
+              <Check
+                v-else-if="!(message.pending && i === steps.length - 1)"
+                class="icon"
+              />
+            </span>
+            <b
+              class="lg-step-name"
+              :data-verb="stepLabel(s).verb"
+              :title="s.name"
+              >{{ stepLabel(s).verb }}</b
+            >
+            <span
+              v-if="stepLabel(s).arg"
+              class="lg-step-arg"
+              :title="stepLabel(s).arg"
+              >{{ stepLabel(s).arg }}</span
+            >
           </div>
         </div>
       </details>
       <div v-if="message.content" class="lg-reply">
         <div
+          ref="md"
           class="md"
           v-html="
             renderMarkdownCached(chatId + ':' + message.id, message.content)

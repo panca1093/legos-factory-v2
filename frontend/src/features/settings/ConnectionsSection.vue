@@ -10,7 +10,12 @@ import McpServerRow from "./McpServerRow.vue";
 import ProviderRow from "./ProviderRow.vue";
 import ReviewIdentities from "./ReviewIdentities.vue";
 
-defineProps<{ credentialsConfigured: boolean }>();
+const props = defineProps<{
+  credentialsConfigured: boolean;
+  view?: "mcp" | "integrations";
+}>();
+const showMcp = computed(() => props.view !== "integrations");
+const showIntegrations = computed(() => props.view !== "mcp");
 const factory = useFactory(),
   personas = usePersonas(),
   session = useSession(),
@@ -48,12 +53,15 @@ async function loadServers() {
 }
 onMounted(async () => {
   const flag = route.query.mcp_oauth;
-  if (flag === "ok" || flag === "error") {
+  if (showMcp.value && (flag === "ok" || flag === "error")) {
     oauthFlag.value = flag;
     void router.replace({ query: {}, hash: "#connections" });
   }
-  void loadServers();
-  if (!personas.loaded) void personas.load();
+  if (showMcp.value) {
+    void loadServers();
+    if (!personas.loaded) void personas.load();
+  }
+  if (!showIntegrations.value) return;
   try {
     await factory.refreshConnections();
   } catch (e) {
@@ -70,13 +78,23 @@ async function mcpAdded() {
   <section id="connections" class="settings-section">
     <div class="sec-head">
       <div>
-        <h2>Connections</h2>
-        <p>One account per provider. Every project on that provider uses it.</p>
+        <h2>
+          {{
+            view === "mcp"
+              ? "MCP servers"
+              : view === "integrations"
+                ? "Git and work tools"
+                : "Integrations"
+          }}
+        </h2>
+        <p v-if="showIntegrations">
+          One account per provider. Every project on that provider uses it.
+        </p>
       </div>
       <div class="sec-actions">
         <span class="scope">Workspace</span>
         <button
-          v-if="session.isAdmin && !addingMcp"
+          v-if="showMcp && session.isAdmin && !addingMcp"
           class="btn small"
           type="button"
           @click="addingMcp = true"
@@ -105,7 +123,11 @@ async function mcpAdded() {
       refused it. Check the server's error below and sign in again.
     </p>
 
-    <div v-for="g in groups" :key="g.id" class="conn-group">
+    <div
+      v-for="g in showIntegrations ? groups : []"
+      :key="g.id"
+      class="conn-group"
+    >
       <h3 class="sub">
         {{ g.name }} <span class="count">{{ g.note }}</span>
       </h3>
@@ -121,10 +143,10 @@ async function mcpAdded() {
       </div>
     </div>
 
-    <ReviewIdentities @error="error = $event" />
+    <ReviewIdentities v-if="showIntegrations" @error="error = $event" />
 
-    <div class="conn-group">
-      <h3 class="sub">
+    <div v-if="showMcp" class="conn-group">
+      <h3 v-if="showIntegrations" class="sub">
         MCP servers
         <span class="count">Extra tools for agents, admin only</span>
       </h3>

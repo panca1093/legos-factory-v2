@@ -8,6 +8,8 @@ import { useWorkspaceUi } from "../../src/composables/workspaceUi";
 import AgentForm from "../../src/features/workspace/AgentForm.vue";
 import AgentPanel from "../../src/features/workspace/AgentPanel.vue";
 import ThreadView from "../../src/features/workspace/ThreadView.vue";
+import ThreadMenu from "../../src/features/workspace/ThreadMenu.vue";
+import ThreadTabs from "../../src/features/workspace/ThreadTabs.vue";
 import { useChats, type Chat } from "../../src/stores/chats";
 import { useFactory } from "../../src/stores/factory";
 import { usePersonas } from "../../src/stores/personas";
@@ -153,6 +155,32 @@ describe("approvals after a reload", () => {
     w.unmount();
   });
 
+  it("opens threads as tabs and closing the current tab moves to its neighbour", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        url.endsWith("/messages") ? json({ messages: [] }) : json({}),
+      ),
+    );
+    useWorkspaceUi().tabs.value = [];
+    useChats().chats = [chat("c1"), chat("c2")];
+    usePersonas().loaded = true;
+    const r = router();
+    await r.push("/spaces/general/threads/c1");
+    const w = mount(ThreadView, {
+      global: { plugins: [r], stubs: { AgentPanel: true, ChatComposer: true } },
+    });
+    await r.push("/spaces/general/threads/c2");
+    await flushPromises();
+    const tabs = mount(ThreadTabs, { global: { plugins: [r] } });
+    expect(tabs.findAll(".lg-tab")).toHaveLength(2);
+    await tabs.findAll(".lg-tab button")[1].trigger("click");
+    await flushPromises();
+    expect(useWorkspaceUi().tabs.value).toEqual(["c1"]);
+    expect(r.currentRoute.value.path).toBe("/spaces/general/threads/c1");
+    w.unmount();
+  });
+
   it("moves a cold /chats/:id load to the chat's own space", async () => {
     vi.stubGlobal(
       "fetch",
@@ -269,26 +297,47 @@ describe("agent form", () => {
 });
 
 describe("agent panel", () => {
-  it("confirms before deleting and hides delete from viewers", async () => {
+  it("sets the thread width from the menu", async () => {
+    const w = mount(ThreadMenu, { attachTo: document.body });
+    await w.find('[data-test="thread-menu"]').trigger("click");
+    const wide = w.findAll("button").find((b) => b.text() === "Wide")!;
+    await wide.trigger("click");
+    expect(useWorkspaceUi().threadWidth.value).toBe("wide");
+    expect(w.text()).not.toContain("Delete thread");
+    w.unmount();
+  });
+});
+
+describe("agent panel messages", () => {
+  it("names sender and receiver instead of raw lane ids", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => json({ deliveries: [] })),
+      vi.fn(async () =>
+        json({
+          deliveries: [
+            {
+              id: "d1",
+              kind: "question",
+              lane: "agent:persona_1:chat_1",
+              to_id: "persona_1",
+              origin: "user",
+              trust: "trusted",
+              hop: 1,
+              state: "done",
+              error: "",
+            },
+          ],
+        }),
+      ),
     );
-    useSession().user = user("OWNER") as never;
+    usePersonas().personas = [{ id: "persona_1", name: "Alfred" } as never];
     const w = mount(AgentPanel, {
-      props: { chatId: "c1", personas: [], refreshKey: "false:0" },
-      global: { plugins: [router()] },
+      props: { chatId: "c1", personas: [], refreshKey: "x" },
     });
     await flushPromises();
-    const del = () =>
-      w.findAll("button").find((b) => b.text() === "Delete thread");
-    await del()!.trigger("click");
-    expect(w.emitted("remove")).toBeUndefined();
-    await w.find('[data-test="confirm-delete"]').trigger("click");
-    expect(w.emitted("remove")).toHaveLength(1);
-    useSession().user = user("VIEWER") as never;
-    await flushPromises();
-    expect(del()).toBeUndefined();
+    const text = w.find('[data-test="mailbox"]').text();
+    expect(text).toContain("You → Alfred");
+    expect(text).not.toContain("agent:persona_1");
     w.unmount();
   });
 });

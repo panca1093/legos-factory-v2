@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
-import { ArrowLeft, ChevronRight, PanelLeftClose, Plus } from "lucide-vue-next";
+import {
+  ArrowLeft,
+  ChevronRight,
+  MessageSquarePlus,
+  PanelLeftClose,
+  Plus,
+} from "lucide-vue-next";
 import "./projects.css";
 import { api, ApiError, type ProjectRail } from "../../types/api";
 import {
@@ -238,6 +244,14 @@ const newOrder = () =>
         </div>
         <small v-if="repo && !missing" class="pr-repo">{{ repo }}</small>
       </div>
+      <RouterLink
+        v-if="!missing && session.canWrite"
+        :to="{ path: '/start', query: { space: projectId } }"
+        class="lg-space-chat pr-chat"
+        :aria-label="`Start a thread in ${name}`"
+        :title="`Start a thread in ${name}`"
+        ><MessageSquarePlus aria-hidden="true"
+      /></RouterLink>
     </div>
     <nav class="pr-nav grow" aria-label="Project">
       <p v-if="missing" class="empty-note">
@@ -451,6 +465,9 @@ const newOrder = () =>
   min-width: 0;
   display: grid;
   gap: 2px;
+}
+.pr-chat {
+  margin-left: auto;
 }
 .pr-tile {
   flex: none;

@@ -14,13 +14,20 @@ import {
   Plus,
   Shield,
   Sparkles,
+  Square,
   X,
 } from "lucide-vue-next";
 import Button from "../../components/ui/Button.vue";
 import Popover from "../../components/ui/Popover.vue";
 import type { ChatModel } from "../../stores/chats";
-import type { Persona } from "../../types/workspace";
-import { permissionLabel, pickerLabel } from "../workspace/workspace";
+import type { PermissionLevel, Persona } from "../../types/workspace";
+import {
+  initial,
+  modelLabel,
+  permissionLabel,
+  personaColor,
+  pickerLabel,
+} from "../workspace/workspace";
 import { deleteChatFile, uploadChatFile } from "../../services/api/chatFiles";
 import {
   MAX_MESSAGE_BYTES,
@@ -33,7 +40,10 @@ import {
 const props = defineProps<{
   models: ChatModel[];
   busy?: boolean;
+  canStop?: boolean;
+  stopping?: boolean;
   readonly?: boolean;
+  placeholder?: string;
   chatId?: string;
   ensureChat?: () => Promise<string>;
   dragging?: boolean;
@@ -47,6 +57,10 @@ const emit = defineEmits<{
   send: [
     payload: { content: string; files: ChatUpload[]; persona_id?: string },
   ];
+  stop: [];
+  updatePersona: [
+    payload: { id: string; model?: string; permission?: PermissionLevel },
+  ];
   error: [message: string];
 }>();
 const draft = ref(""),
@@ -55,6 +69,8 @@ const draft = ref(""),
   projectOpen = ref(false),
   plusOpen = ref(false),
   agentOpen = ref(false),
+  agentModelOpen = ref(false),
+  agentPermOpen = ref(false),
   linkOpen = ref(false),
   linkText = ref(""),
   ta = ref<HTMLTextAreaElement>(),
@@ -100,6 +116,21 @@ const picked = computed(
     props.personas?.find((p) => p.id === persona.value) ??
     (props.personas?.length === 1 ? props.personas[0] : undefined),
 );
+const agentModels = computed(() => {
+  const real = props.models.filter((m) => m.id);
+  const h = picked.value?.harness;
+  const scoped = h ? real.filter((m) => !m.harness || m.harness === h) : real;
+  return [
+    { id: "", name: "Default model" },
+    ...(scoped.length ? scoped : real),
+  ];
+});
+const agentModelName = computed(() => {
+  const id = picked.value?.model ?? "";
+  if (!id) return "Default model";
+  return agentModels.value.find((m) => m.id === id)?.name ?? modelLabel(id);
+});
+const permLevels: PermissionLevel[] = ["ask", "edits", "full"];
 function addLink() {
   const url = linkText.value.trim();
   if (!url) return;
@@ -124,7 +155,7 @@ function resize() {
   const el = ta.value;
   if (!el) return;
   el.style.height = "auto";
-  el.style.height = Math.min(el.scrollHeight, 200) + "px";
+  el.style.height = Math.min(el.scrollHeight, 240) + "px";
 }
 function submit() {
   if (!canSend.value) return;
@@ -362,7 +393,12 @@ defineExpose({
       v-model="draft"
       rows="1"
       aria-label="Message"
-      :placeholder="readonly ? 'Viewers can read chats only.' : 'Ask anything…'"
+      :placeholder="
+        readonly
+          ? 'Viewers can read chats only.'
+          : placeholder ||
+            (workspace ? 'Describe a task or ask a question' : 'Ask anything…')
+      "
       :disabled="locked"
       @input="resize"
       @keydown="keydown"
@@ -413,53 +449,131 @@ defineExpose({
         <Paperclip class="icon" />
       </button>
       <input ref="picker" type="file" multiple hidden @change="onPick" />
-      <span class="ch-hint" :class="{ over: tooLong || !!failed }">{{
-        tooLong
-          ? `Message too long (${formatSize(bytes)} of 32 KB)`
-          : fileBlock || "Enter to send · Shift+Enter for a new line"
-      }}</span>
+      <Popover v-if="workspace" v-model:open="agentOpen" up>
+        <template #trigger="{ toggle }">
+          <Button
+            variant="ghost"
+            small
+            class="ch-agent-btn"
+            data-test="agent-picker"
+            aria-label="Agent"
+            :aria-expanded="agentOpen"
+            :disabled="locked || personas!.length < 2"
+            @click="toggle"
+            ><span
+              v-if="picked"
+              class="ch-agent-av"
+              :data-initial="initial(picked.name)"
+              :style="{ background: personaColor(picked.color) }"
+              aria-hidden="true"
+            ></span
+            >{{ agentName
+            }}<ChevronDown v-if="personas!.length > 1" class="icon"
+          /></Button>
+        </template>
+        <button
+          v-for="p in [{ id: '', name: 'Auto' }, ...personas!]"
+          :key="p.id"
+          type="button"
+          :aria-pressed="p.id === persona"
+          @click="
+            persona = p.id;
+            agentOpen = false;
+          "
+        >
+          <Check
+            class="icon"
+            :style="{ opacity: p.id === persona ? 1 : 0 }"
+          />{{ p.name }}
+        </button>
+      </Popover>
+      <span
+        v-if="!workspace || tooLong || fileBlock"
+        class="ch-hint"
+        :class="{ over: tooLong || !!failed }"
+        >{{
+          tooLong
+            ? `Message too long (${formatSize(bytes)} of 32 KB)`
+            : fileBlock || "Enter to send · Shift+Enter for a new line"
+        }}</span
+      >
       <div class="ch-end">
         <template v-if="workspace">
-          <Popover v-model:open="agentOpen" up>
+          <Popover v-if="picked" v-model:open="agentModelOpen" up>
             <template #trigger="{ toggle }">
               <Button
                 variant="ghost"
                 small
-                data-test="agent-picker"
-                aria-label="Agent"
-                :aria-expanded="agentOpen"
-                :disabled="locked || personas!.length < 2"
+                class="ch-agent-meta"
+                data-test="agent-model"
+                aria-label="Model"
+                :aria-expanded="agentModelOpen"
+                :disabled="locked"
+                :title="picked.model || 'Default model'"
                 @click="toggle"
-                >{{ agentName
-                }}<ChevronDown v-if="personas!.length > 1" class="icon"
+                ><span class="ch-meta-txt">{{ agentModelName }}</span
+                ><ChevronDown class="icon" aria-hidden="true"
               /></Button>
             </template>
             <button
-              v-for="p in [{ id: '', name: 'Auto' }, ...personas!]"
-              :key="p.id"
+              v-for="m in agentModels"
+              :key="m.id"
               type="button"
-              :aria-pressed="p.id === persona"
+              :aria-pressed="m.id === picked.model"
               @click="
-                persona = p.id;
-                agentOpen = false;
+                emit('updatePersona', { id: picked.id, model: m.id });
+                agentModelOpen = false;
               "
             >
               <Check
                 class="icon"
-                :style="{ opacity: p.id === persona ? 1 : 0 }"
-              />{{ p.name }}
+                :style="{ opacity: m.id === picked.model ? 1 : 0 }"
+              />{{ m.name }}
             </button>
           </Popover>
-          <span v-if="picked" class="lg-hint" data-test="agent-model">{{
-            picked.model || "Default model"
-          }}</span>
-          <span v-if="picked" class="lg-hint" data-test="agent-permission"
-            ><Shield
-              class="icon"
-              style="width: 12px; height: 12px; vertical-align: -2px"
-            />
-            {{ permissionLabel[picked.permission] }}</span
+          <Popover v-if="picked" v-model:open="agentPermOpen" up>
+            <template #trigger="{ toggle }">
+              <Button
+                variant="ghost"
+                small
+                class="ch-agent-meta ch-agent-perm"
+                data-test="agent-permission"
+                aria-label="Access level"
+                :aria-expanded="agentPermOpen"
+                :disabled="locked"
+                :title="permissionLabel[picked.permission]"
+                @click="toggle"
+                ><Shield class="icon" aria-hidden="true" /><span
+                  class="ch-meta-txt"
+                  >{{ permissionLabel[picked.permission] }}</span
+                ><ChevronDown class="icon" aria-hidden="true"
+              /></Button>
+            </template>
+            <button
+              v-for="lvl in permLevels"
+              :key="lvl"
+              type="button"
+              :aria-pressed="lvl === picked.permission"
+              @click="
+                emit('updatePersona', { id: picked.id, permission: lvl });
+                agentPermOpen = false;
+              "
+            >
+              <Check
+                class="icon"
+                :style="{ opacity: lvl === picked.permission ? 1 : 0 }"
+              />{{ permissionLabel[lvl] }}
+            </button>
+          </Popover>
+          <button
+            type="button"
+            class="lg-icon-btn ch-tool ch-mic"
+            aria-label="Dictation"
+            title="Dictation · coming soon"
+            disabled
           >
+            <Mic class="icon" />
+          </button>
         </template>
         <Popover v-if="projects && !workspace" v-model:open="projectOpen" up>
           <template #trigger="{ toggle }">
@@ -513,6 +627,17 @@ defineExpose({
           </button>
         </Popover>
         <button
+          v-if="busy && canStop"
+          type="button"
+          class="ch-send ch-stop"
+          aria-label="Stop"
+          :disabled="stopping"
+          @click="emit('stop')"
+        >
+          <Square class="icon" />
+        </button>
+        <button
+          v-else
           type="button"
           class="ch-send"
           aria-label="Send"

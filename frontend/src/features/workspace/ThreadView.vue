@@ -5,27 +5,22 @@ import { useToast } from "../../composables/useToast";
 import { useWorkspaceUi } from "../../composables/workspaceUi";
 import { useSession } from "../../stores/session";
 import { useChats, type ChatMessage } from "../../stores/chats";
-import { useFactory } from "../../stores/factory";
 import { usePersonas } from "../../stores/personas";
 import { ApiError, type ChatPermissionDecision } from "../../types/api";
+import type { PermissionLevel } from "../../types/workspace";
 import AttachmentChip from "../chats/AttachmentChip.vue";
 import ChatComposer from "../chats/ChatComposer.vue";
 import { chatTitle, type ChatUpload } from "../chats/chatUtils";
 import "../chats/chats.css";
 import AgentPanel from "./AgentPanel.vue";
+import ThreadMenu from "./ThreadMenu.vue";
 import AgentReply from "./AgentReply.vue";
 import HeldApproval from "./HeldApproval.vue";
-import {
-  GENERAL_SPACE,
-  initial,
-  personaColor,
-  routeChipText,
-  threadPath,
-} from "./workspace";
+import { routeChipText, threadPath } from "./workspace";
+import { THREAD_WIDTHS } from "../../composables/workspaceUi";
 
 const store = useChats(),
   personas = usePersonas(),
-  factory = useFactory(),
   session = useSession(),
   route = useRoute(),
   router = useRouter(),
@@ -38,14 +33,16 @@ const scroller = ref<HTMLElement>(),
 let stick = true;
 
 const chatId = computed(() => String(route.params.chatId ?? ""));
+watch(
+  chatId,
+  (id) => {
+    if (id && !ui.tabs.value.includes(id)) ui.tabs.value.push(id);
+  },
+  { immediate: true },
+);
 const chat = computed(() => store.chats.find((c) => c.id === chatId.value));
 const messages = computed(() => store.messages[chatId.value] ?? []);
 const busy = computed(() => !!store.busy[chatId.value]);
-const space = computed(() =>
-  route.params.projectId === GENERAL_SPACE
-    ? undefined
-    : factory.projects.find((p) => p.id === route.params.projectId),
-);
 const only = computed(() =>
   personas.personas.length === 1 ? personas.personas[0] : undefined,
 );
@@ -91,20 +88,6 @@ const held = computed(() => {
 });
 const heldPersona = computed(() =>
   personaOf([...messages.value].reverse().find((m) => m.role === "assistant")),
-);
-const draftBlocker = computed(() =>
-  !session.canWrite
-    ? "You have read-only access."
-    : !chat.value?.project_id
-      ? "Choose a space first."
-      : busy.value
-        ? "Wait for the reply to finish."
-        : !messages.value.some(
-              (m) =>
-                m.role === "assistant" && !m.pending && !m.error && m.content,
-            )
-          ? "Wait for a first reply before capturing the conversation."
-          : "",
 );
 const lastErrorId = computed(() => {
   const last = messages.value.at(-1);
@@ -161,15 +144,17 @@ function retry() {
 }
 const answer = (reqId: string, d: ChatPermissionDecision) =>
   store.answerPermission(chatId.value, reqId, d).catch(fail);
-async function remove() {
-  try {
-    await store.remove(chatId.value);
-    await router.replace("/start");
-    toast("Thread deleted");
-  } catch (e) {
-    fail(e);
-  }
-}
+const updatePersona = (p: {
+  id: string;
+  model?: string;
+  permission?: PermissionLevel;
+}) =>
+  personas
+    .update(p.id, {
+      ...(p.model !== undefined ? { model: p.model } : {}),
+      ...(p.permission ? { permission: p.permission } : {}),
+    })
+    .catch(fail);
 function scrolled() {
   const el = scroller.value;
   if (el) stick = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
@@ -232,25 +217,13 @@ onMounted(() => {
 </script>
 <template>
   <div class="lg-thread-pane">
-    <section class="lg-main" aria-label="Thread">
-      <div class="lg-thread-head">
-        <h1>{{ chatTitle(chat) }}</h1>
-        <span v-if="space" class="lg-hint">{{ space.repo_url }}</span>
-        <span class="grow" style="flex: 1"></span>
-        <span v-if="chip" class="lg-route" data-test="route-chip">
-          <span
-            class="lg-avatar sm"
-            :style="{
-              background: personaColor(routedPersona?.color ?? 'brand'),
-              width: '20px',
-              height: '20px',
-            }"
-            aria-hidden="true"
-            >{{ initial(routedPersona?.name ?? "") }}</span
-          >
-          <small>{{ chip }}</small>
-        </span>
-      </div>
+    <section
+      class="lg-main"
+      aria-label="Thread"
+      :style="{ '--thread-width': THREAD_WIDTHS[ui.threadWidth.value] }"
+    >
+      <h1 class="sr-only">{{ chatTitle(chat) }}</h1>
+      <ThreadMenu />
       <div ref="scroller" class="lg-scroll" @scroll="scrolled">
         <div v-if="!messages.length" class="lg-center">
           <p class="lg-hint">Ask anything to get started.</p>
@@ -261,7 +234,6 @@ onMounted(() => {
               v-if="m.role === 'user'"
               style="display: grid; gap: 6px; justify-items: end"
             >
-              <p class="lg-usermsg">{{ m.content }}</p>
               <div v-if="m.attachments?.length" class="atts">
                 <AttachmentChip
                   v-for="a in m.attachments"
@@ -274,6 +246,7 @@ onMounted(() => {
                   thumb
                 />
               </div>
+              <p class="lg-usermsg">{{ m.content }}</p>
             </div>
             <AgentReply
               v-else
@@ -301,9 +274,16 @@ onMounted(() => {
           :chat-id="chatId"
           :models="store.models"
           :personas="personas.personas"
+          :placeholder="
+            routedPersona ? `Reply to ${routedPersona.name}` : 'Reply…'
+          "
           :busy="busy"
+          :can-stop="session.canWrite"
+          :stopping="!!store.stopping[chatId]"
           :readonly="!session.canWrite"
           @send="send"
+          @stop="store.stop(chatId).catch(fail)"
+          @update-persona="updatePersona"
           @error="toast"
         />
       </div>
@@ -314,8 +294,7 @@ onMounted(() => {
       :personas="threadPersonas"
       :refresh-key="`${busy}:${messages.length}`"
       :project-id="chat?.project_id"
-      :draft-blocker="draftBlocker"
-      @remove="remove"
+      :route-why="chip"
       @error="toast"
     />
     <div role="status" aria-live="polite" class="ch-sr">{{ announce }}</div>

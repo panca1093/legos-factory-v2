@@ -1,19 +1,15 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
-import { useRouter } from "vue-router";
 import Button from "../../components/ui/Button.vue";
 import { ApiError, api } from "../../types/api";
-import { unwrap } from "../../stores/personas";
-import { useChats, type WorkOrderDraft } from "../../stores/chats";
-import { useFactory } from "../../stores/factory";
-import { useSession } from "../../stores/session";
-import NewWorkOrderDrawer from "../factory/work-orders/NewWorkOrderDrawer.vue";
-import { woPathFor } from "../projects/rail";
+import { unwrap, usePersonas } from "../../stores/personas";
 import type { Delivery, Persona } from "../../types/workspace";
 import {
   initial,
+  modelLabel,
   permissionLabel,
   personaColor,
+  runsOn,
   soulSummary,
 } from "./workspace";
 
@@ -21,23 +17,37 @@ const props = defineProps<{
   chatId: string;
   personas: Persona[];
   refreshKey: string;
-  projectId?: string;
-  draftBlocker?: string;
+  routeWhy?: string;
 }>();
-const emit = defineEmits<{ remove: []; error: [message: string] }>();
-const store = useChats(),
-  factory = useFactory(),
-  session = useSession(),
-  router = useRouter();
+const emit = defineEmits<{ error: [message: string] }>();
+const all = usePersonas();
 const deliveries = ref<Delivery[]>([]),
-  available = ref(true),
-  confirming = ref(false),
-  drafting = ref(false),
-  saved = ref<WorkOrderDraft | null>(null),
-  drawerOpen = ref(false);
-let abort: AbortController | undefined;
+  available = ref(true);
 
-const origin = (d: Delivery) => (d.origin === "user" ? "You" : d.origin);
+const KIND: Record<string, string> = {
+  question: "Asked",
+  handoff: "Handed off",
+  finding: "Reported a finding",
+  approval: "Asked for approval",
+  result: "Sent a result",
+};
+const STATE: Record<string, string> = {
+  queued: "waiting",
+  running: "working",
+  held: "needs you",
+  done: "done",
+  failed: "failed",
+  interrupted: "interrupted",
+  cancelled: "cancelled",
+};
+const nameOf = (id: string) =>
+  id === "user" || id === "human"
+    ? "You"
+    : (all.byId(id)?.name ?? (id.startsWith("persona_") ? "an agent" : id));
+const target = (d: Delivery) =>
+  d.lane === "human" ? "You" : nameOf(d.to_id || d.lane.split(":")[1] || "");
+const sentence = (d: Delivery) => `${nameOf(d.origin)} → ${target(d)}`;
+
 async function load() {
   const id = props.chatId;
   try {
@@ -53,44 +63,6 @@ async function load() {
       available.value = false;
   }
 }
-async function startSdlc() {
-  if (props.draftBlocker || drafting.value) return;
-  if (saved.value) {
-    drawerOpen.value = true;
-    return;
-  }
-  const ctl = (abort = new AbortController());
-  drafting.value = true;
-  try {
-    const d = await store.draftWorkOrder(props.chatId, ctl.signal);
-    if (ctl.signal.aborted) return;
-    saved.value = d;
-    drawerOpen.value = true;
-  } catch (e) {
-    if (!ctl.signal.aborted)
-      emit("error", e instanceof Error ? e.message : String(e));
-  } finally {
-    if (abort === ctl) drafting.value = false;
-  }
-}
-function created(r: { id: string; planningError: string }) {
-  saved.value = null;
-  drawerOpen.value = false;
-  void router.push({
-    path: woPathFor(factory.workOrders, r.id),
-    query: r.planningError ? { planningError: r.planningError } : {},
-  });
-}
-watch(
-  () => props.chatId,
-  () => {
-    abort?.abort();
-    drafting.value = false;
-    saved.value = null;
-    drawerOpen.value = false;
-    confirming.value = false;
-  },
-);
 async function retry(d: Delivery) {
   try {
     await api.post(`/api/v1/chats/${props.chatId}/deliveries/${d.id}/retry`);
@@ -100,6 +72,7 @@ async function retry(d: Delivery) {
   }
 }
 watch(() => `${props.chatId}|${props.refreshKey}`, load, { immediate: true });
+if (!all.harnesses.length) void all.loadHarnesses();
 </script>
 <template>
   <aside class="lg-inspector" aria-label="Agent panel">
@@ -116,36 +89,41 @@ watch(() => `${props.chatId}|${props.refreshKey}`, load, { immediate: true });
           aria-hidden="true"
           >{{ initial(p.name) }}</span
         >
-        <div>
+        <div style="min-width: 0">
           <b>{{ p.name }}</b>
           <div class="lg-hint">{{ soulSummary(p.soul) }}</div>
         </div>
       </div>
+      <p
+        v-if="routeWhy && personas.length === 1"
+        class="lg-hint"
+        style="margin: 0"
+      >
+        {{ routeWhy }}
+      </p>
       <dl class="lg-kv">
-        <dt>Harness</dt>
-        <dd>{{ p.harness }}</dd>
+        <dt>Runs on</dt>
+        <dd>{{ runsOn(p, all.harnesses) }}</dd>
         <dt>Model</dt>
-        <dd>{{ p.model || "Default" }}</dd>
-        <dt>MCP</dt>
-        <dd>{{ p.mcp_allow.join(", ") || "None" }}</dd>
+        <dd>{{ p.model ? modelLabel(p.model) : "Default" }}</dd>
+        <dt>Access</dt>
+        <dd>{{ permissionLabel[p.permission] }}</dd>
+        <dt>Tools</dt>
+        <dd>{{ p.mcp_allow.join(", ") || "All connected servers" }}</dd>
         <dt>Skills</dt>
         <dd>{{ p.skills.join(", ") || "None" }}</dd>
-        <dt>Permission</dt>
-        <dd>{{ permissionLabel[p.permission] }}</dd>
       </dl>
     </section>
     <p v-if="!personas.length" class="lg-hint">
       No agent has answered in this thread yet.
     </p>
     <section v-if="available" data-test="mailbox">
-      <h2 style="margin: 0 0 6px; font-size: 13px">Mailbox</h2>
+      <h2 style="margin: 0 0 2px; font-size: 13px">Messages</h2>
+      <p class="lg-hint" style="margin: 0 0 6px">
+        Who asked whom in this thread, and whether it is answered.
+      </p>
       <div v-for="d in deliveries" :key="d.id" class="lg-delivery">
-        <span class="k">{{ d.kind || "msg" }}</span>
-        <span>{{
-          d.lane === "human"
-            ? "to you"
-            : `to ${personas.find((p) => `agent:${p.id}` === d.lane)?.name ?? d.lane}`
-        }}</span>
+        <span class="who">{{ KIND[d.kind ?? ""] ?? "Sent a message" }}</span>
         <span
           class="lg-pill"
           :class="
@@ -157,68 +135,23 @@ watch(() => `${props.chatId}|${props.refreshKey}`, load, { immediate: true });
                   ? 'warning'
                   : 'info'
           "
-          >{{ d.state }}</span
+          >{{ STATE[d.state] ?? d.state }}</span
         >
         <span class="d"
-          >{{ origin(d) }} · {{ d.trust
-          }}<template v-if="d.hop > 1"> · hop {{ d.hop }}</template
+          >{{ sentence(d)
+          }}<template v-if="d.trust === 'untrusted'">
+            · read outside content</template
           ><template v-if="d.error"> · {{ d.error }}</template></span
         >
         <Button
           v-if="d.state === 'interrupted'"
           small
-          style="grid-column: 2 / 4"
+          style="grid-column: 1 / -1"
           @click="retry(d)"
           >Retry</Button
         >
       </div>
-      <p v-if="!deliveries.length" class="lg-hint">Nothing delivered yet.</p>
+      <p v-if="!deliveries.length" class="lg-hint">No messages yet.</p>
     </section>
-    <section v-if="session.canWrite" style="display: grid; gap: 6px">
-      <Button
-        small
-        data-test="start-sdlc"
-        :disabled="!!draftBlocker || drafting"
-        :title="draftBlocker"
-        @click="startSdlc"
-        >{{
-          drafting
-            ? "Drafting…"
-            : saved
-              ? "Open the draft"
-              : "Start the SDLC procedure"
-        }}</Button
-      >
-      <Button
-        v-if="!confirming"
-        variant="danger"
-        small
-        @click="confirming = true"
-        >Delete thread</Button
-      >
-      <span v-else style="display: flex; gap: 8px; align-items: center">
-        <span class="lg-hint">Delete this thread?</span>
-        <Button
-          variant="danger"
-          small
-          data-test="confirm-delete"
-          @click="$emit('remove')"
-          >Delete</Button
-        >
-        <Button variant="ghost" small @click="confirming = false"
-          >Cancel</Button
-        >
-      </span>
-    </section>
-    <NewWorkOrderDrawer
-      v-if="drawerOpen && saved"
-      open
-      :project-i-d="projectId"
-      :prefill="saved"
-      :source-chat-i-d="chatId"
-      @edit="saved = $event"
-      @close="drawerOpen = false"
-      @created="created"
-    />
   </aside>
 </template>

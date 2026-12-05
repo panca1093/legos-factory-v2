@@ -6,14 +6,17 @@ import ShellSidebar from "../../src/app/layouts/ShellSidebar.vue";
 import ChatComposer from "../../src/features/chats/ChatComposer.vue";
 import HeldApproval from "../../src/features/workspace/HeldApproval.vue";
 import {
+  modelLabel,
   pickerLabel,
   routeChipText,
+  stepLabel,
   threadPath,
   workSummary,
 } from "../../src/features/workspace/workspace";
 import { useChats, type Chat } from "../../src/stores/chats";
 import { useFactory } from "../../src/stores/factory";
 import { usePersonas } from "../../src/stores/personas";
+import { useSession } from "../../src/stores/session";
 import type { Persona } from "../../src/types/workspace";
 
 const persona = (id: string, name: string, over: Partial<Persona> = {}) =>
@@ -114,6 +117,32 @@ describe("work log summary", () => {
   it("is empty without steps", () => {
     expect(workSummary([])).toBe("");
   });
+
+  it("labels steps as verb + target, without repeating the target", () => {
+    const step = (name: string, target = "", cls?: string) =>
+      stepLabel({ name, target, failed: false, class: cls });
+    expect(step("File README.md", "README.md", "read")).toEqual({
+      verb: "read",
+      arg: "README.md",
+    });
+    expect(step("File Makefile", "", "read")).toEqual({
+      verb: "read",
+      arg: "Makefile",
+    });
+    expect(step("git status -sb", "", "shell_readonly")).toEqual({
+      verb: "shell",
+      arg: "git status -sb",
+    });
+    expect(step("grep retry", "backend", "read")).toEqual({
+      verb: "search",
+      arg: "backend",
+    });
+    expect(step("github__get_pr", "#121")).toEqual({
+      verb: "github__get_pr",
+      arg: "#121",
+    });
+    expect(modelLabel("antigravity/gemini-4-neon")).toBe("gemini-4-neon");
+  });
 });
 
 describe("route chip and thread paths", () => {
@@ -211,7 +240,32 @@ describe("sidebar", () => {
     ...over,
   });
 
-  it("orders Search, Tasks, Agents, Spaces, Factory", async () => {
+  it("shows the space name once and keeps its location in the tooltip", async () => {
+    const w = await mountSidebar();
+    useFactory().projects = [
+      {
+        id: "prj1",
+        name: "loan-platform",
+        repo_url: "/code/loan-platform",
+      } as never,
+    ];
+    await flushPromises();
+    const space = w.get(".lg-space");
+    expect(space.text()).toBe("loan-platform");
+    expect(space.attributes("title")).toBe("/code/loan-platform");
+    w.unmount();
+  });
+
+  it("opens a new thread scoped to the chosen space", async () => {
+    useSession().user = { id: "u", name: "Tester", role: "OWNER" } as never;
+    const w = await mountSidebar();
+    const action = w.get('a[aria-label="Start a thread in Loan"]');
+    expect(action.attributes("href")).toBe("/start?space=prj1");
+    expect(w.get(".lg-space").attributes("aria-expanded")).toBe("false");
+    w.unmount();
+  });
+
+  it("orders Search, Tasks, Agents, Spaces, then settings and theme icons", async () => {
     const w = await mountSidebar();
     const order = w
       .findAll(".lg-side-search, .lg-side-nav, .lg-side-label")
@@ -221,7 +275,12 @@ describe("sidebar", () => {
           .replace(/\s*(soon|⌘.*)$/, "")
           .trim(),
       );
-    expect(order).toEqual(["Search", "Tasks", "Agents", "Spaces", "Factory"]);
+    expect(order).toEqual(["Search", "Tasks", "Agents", "Spaces"]);
+    expect(
+      w
+        .findAll(".lg-side-icons [aria-label]")
+        .map((e) => e.attributes("aria-label")),
+    ).toEqual(["Settings", "Switch theme"]);
     expect(w.find(".lg-side-nav .soon").text()).toBe("soon");
     expect(w.find('a[href="/agents/new"]').exists()).toBe(true);
     expect(w.find('a[href="/agents/a"]').text()).toContain("Kai");

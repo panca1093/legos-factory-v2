@@ -41,7 +41,7 @@ it("shows the desktop shell: sidebar, titlebar, palette shortcut and theme toggl
   await flushPromises();
   expect(w.find(".lg-titlebar").exists()).toBe(true);
   expect(w.find(".lg-side-search").exists()).toBe(true);
-  expect(w.find('[aria-label="Account menu"]').exists()).toBe(true);
+  expect(w.find('[aria-label="Account menu"]').exists()).toBe(false);
   document.dispatchEvent(
     new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }),
   );
@@ -119,15 +119,12 @@ it("lists API-key accounts with their last 7 days of usage", async () => {
   vi.spyOn(f, "refreshUsage").mockResolvedValue();
   const w = mount(AppShell, { global: { plugins: [router] } });
   await flushPromises();
-  const row = w.find('[data-api-account="claude/ds"]');
-  expect(row.text()).toContain("deepseek");
-  expect(row.findAll(".uc-mini").map((m) => m.text())).toEqual([
-    "7d 270K",
-    "2 runs",
-  ]);
-  expect(row.attributes("title")).toContain("api.deepseek.com");
-  expect(row.find(".uc-ava").text()).toBe("D");
-  expect(row.text()).not.toContain("$");
+  await w.get(".uc-trigger").trigger("click");
+  const row = document.body.querySelector('[data-api-account="claude/ds"]')!;
+  expect(row.textContent).toContain("deepseek");
+  expect(row.textContent).toContain("270K tokens · 2 runs");
+  expect(row.getAttribute("title")).toBe("api.deepseek.com");
+  expect(row.textContent).not.toContain("$");
   w.unmount();
 });
 
@@ -166,6 +163,28 @@ it("shows compact agent limits and opens the detail panel", async () => {
                     enabled: false,
                     accounts: [],
                   },
+                  {
+                    id: "antigravity",
+                    name: "Antigravity",
+                    installed: true,
+                    enabled: true,
+                    accounts: [
+                      {
+                        id: "system",
+                        label: "System default",
+                        active: true,
+                        status: "signed_in",
+                        usage: {
+                          groups: [
+                            {
+                              name: "Gemini Models",
+                              week: { used_pct: 74 },
+                            },
+                          ],
+                        },
+                      },
+                    ],
+                  },
                 ],
               }
             : { projects: [], work_orders: [] },
@@ -188,23 +207,38 @@ it("shows compact agent limits and opens the detail panel", async () => {
     attachTo: document.body,
   });
   await flushPromises();
-  const rows = w.findAll(".uc-row");
-  expect(rows.map((r) => r.attributes("data-agent"))).toEqual(["claude"]);
-  expect(rows[0].text()).toContain("5h");
-  expect(rows[0].text()).toContain("42%");
-  expect(rows[0].text()).toContain("93%");
-  expect(w.find(".usage-card").text()).not.toContain("$");
-  await rows[0].trigger("click");
-  const panel = document.body.querySelector(".uc-panel")!;
-  expect(panel.textContent).toContain("System default");
+  const meters = w.findAll(".uc-chip");
+  expect(meters.map((r) => r.attributes("data-agent"))).toEqual([
+    "claude",
+    "antigravity",
+  ]);
+  expect(meters[1].text()).toBe("74%");
+  expect(meters[0].text()).toBe("93%");
+  expect(meters[0].attributes("title")).toContain("Weekly");
+  const trigger = w.get(".uc-trigger");
+  await trigger.trigger("click");
+  const panel = document.body.querySelector<HTMLElement>(".uc-panel")!;
+  expect(panel.querySelector(".uc-row")?.textContent).toContain("93%");
+  expect(panel.querySelector(".uc-row")?.textContent).not.toContain("42%");
+  [...panel.querySelectorAll("button")]
+    .find((button) => button.textContent?.trim() === "Detailed")!
+    .click();
+  await flushPromises();
+  expect(panel.querySelector(".uc-row")?.textContent).toContain("42%");
+  panel.querySelector<HTMLButtonElement>(".uc-row")!.click();
+  await flushPromises();
+  const detail = document.body.querySelector<HTMLElement>(".uc-detail")!;
+  expect(detail.style.left).not.toBe(panel.style.left);
+  expect(detail.textContent).toContain("System default");
   expect(
-    [...panel.querySelectorAll('[role="progressbar"]')].map((b) =>
+    [...detail.querySelectorAll('[role="progressbar"]')].map((b) =>
       b.getAttribute("aria-label"),
     ),
   ).toEqual(["Claude Session limit used", "Claude Weekly limit used"]);
-  expect(panel.querySelectorAll("i.high")).toHaveLength(1);
+  expect(detail.querySelectorAll(".uc-acc i.high")).toHaveLength(1);
   document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
   await flushPromises();
   expect(document.body.querySelector(".uc-panel")).toBeNull();
+  expect(document.activeElement).toBe(trigger.element);
   w.unmount();
 });

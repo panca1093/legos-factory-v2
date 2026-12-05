@@ -46,6 +46,20 @@ type Personas struct {
 	}
 }
 
+// checkAccount rejects an account that is not one of the agent harness's accounts.
+func (s *Personas) checkAccount(ctx context.Context, p *model.Persona) error {
+	if p.Account == "" || p.Account == SystemAccountID || s.Agents == nil {
+		return nil
+	}
+	if _, err := s.Agents.Store.Get(ctx, p.UserID, p.Harness, p.Account); err != nil {
+		if errors.Is(err, model.ErrAgentAccountNotFound) {
+			return invalidf("account %q is not a %s account", p.Account, p.Harness)
+		}
+		return err
+	}
+	return nil
+}
+
 func (s *Personas) checkSkills(ctx context.Context, names []string) error {
 	if s.SkillNames == nil || len(names) == 0 {
 		return nil
@@ -95,6 +109,7 @@ type PersonaInput struct {
 	Template     string   `json:"template"`
 	Harness      string   `json:"harness"`
 	Model        string   `json:"model"`
+	Account      string   `json:"account"`
 	Permission   string   `json:"permission"`
 	MCPAllow     []string `json:"mcp_allow"`
 	Skills       []string `json:"skills"`
@@ -108,6 +123,7 @@ type PersonaPatch struct {
 	Soul         *string   `json:"soul"`
 	Harness      *string   `json:"harness"`
 	Model        *string   `json:"model"`
+	Account      *string   `json:"account"`
 	Permission   *string   `json:"permission"`
 	MCPAllow     *[]string `json:"mcp_allow"`
 	Skills       *[]string `json:"skills"`
@@ -139,12 +155,15 @@ func (s *Personas) Create(ctx context.Context, u *model.User, in PersonaInput) (
 	}
 	now := s.now()
 	p := &model.Persona{ID: "persona_" + hex.EncodeToString(idb), UserID: u.ID, Name: strings.TrimSpace(in.Name), Color: in.Color, Soul: in.Soul,
-		Template: in.Template, Harness: in.Harness, Model: strings.TrimSpace(in.Model), Permission: in.Permission,
+		Template: in.Template, Harness: in.Harness, Model: strings.TrimSpace(in.Model), Account: in.Account, Permission: in.Permission,
 		MCPAllow: in.MCPAllow, Skills: in.Skills, GreetingRank: in.GreetingRank, CreatedAt: now, UpdatedAt: now}
 	if err := validatePersona(p); err != nil {
 		return nil, err
 	}
 	if err := s.checkSkills(ctx, p.Skills); err != nil {
+		return nil, err
+	}
+	if err := s.checkAccount(ctx, p); err != nil {
 		return nil, err
 	}
 	if p.MCPAllow == nil {
@@ -192,8 +211,14 @@ func (s *Personas) Update(ctx context.Context, u *model.User, id string, in Pers
 	if in.Soul != nil {
 		p.Soul = *in.Soul
 	}
-	if in.Harness != nil {
-		p.Harness = *in.Harness
+	if in.Harness != nil && *in.Harness != p.Harness {
+		p.Harness, p.Account = *in.Harness, ""
+	}
+	if in.Account != nil {
+		p.Account = *in.Account
+		if err := s.checkAccount(ctx, p); err != nil {
+			return nil, err
+		}
 	}
 	if in.Model != nil {
 		p.Model = strings.TrimSpace(*in.Model)
@@ -278,6 +303,14 @@ type HarnessInfo struct {
 	ModelsKnown bool     `json:"models_known"`
 	LoginCmd    string   `json:"login_cmd,omitempty"`
 	UsedBy      []string `json:"used_by"`
+	// Accounts are the harness's API-key accounts; an agent can pin one to run there instead of the CLI login.
+	Accounts []HarnessAccount `json:"accounts"`
+}
+
+type HarnessAccount struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	Host  string `json:"host"`
 }
 
 // Harnesses lists every known harness with its install and login state and the user's agents that run on it.
@@ -293,6 +326,16 @@ func (s *Personas) Harnesses(ctx context.Context, u *model.User) ([]HarnessInfo,
 		for _, p := range ps {
 			if p.Harness == spec.ID {
 				out[i].UsedBy = append(out[i].UsedBy, p.Name)
+			}
+		}
+		out[i].Accounts = []HarnessAccount{}
+		accs, err := s.Agents.Store.List(ctx, u.ID, spec.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range accs {
+			if a.APIBaseURL != "" {
+				out[i].Accounts = append(out[i].Accounts, HarnessAccount{ID: a.ID, Label: a.Label, Host: hostOf(a.APIBaseURL)})
 			}
 		}
 		wg.Add(1)

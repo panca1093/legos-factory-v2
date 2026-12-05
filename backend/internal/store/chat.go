@@ -99,7 +99,7 @@ func (r *ChatRepo) AddMessage(ctx context.Context, m *model.ChatMessage) error {
 }
 
 func (r *ChatRepo) Messages(ctx context.Context, chatID string) ([]model.ChatMessage, error) {
-	rows, err := r.DB.QueryContext(ctx, `SELECT id, chat_id, role, content, attachments, usage, error, persona_id, created_at FROM chat_messages WHERE chat_id = ? ORDER BY id`, chatID)
+	rows, err := r.DB.QueryContext(ctx, `SELECT id, chat_id, role, content, attachments, usage, steps, error, persona_id, created_at FROM chat_messages WHERE chat_id = ? ORDER BY id`, chatID)
 	if err != nil {
 		return nil, err
 	}
@@ -107,9 +107,9 @@ func (r *ChatRepo) Messages(ctx context.Context, chatID string) ([]model.ChatMes
 	out := []model.ChatMessage{}
 	for rows.Next() {
 		var m model.ChatMessage
-		var atts, usage string
+		var atts, usage, steps string
 		var created int64
-		if err := rows.Scan(&m.ID, &m.ChatID, &m.Role, &m.Content, &atts, &usage, &m.Error, &m.PersonaID, &created); err != nil {
+		if err := rows.Scan(&m.ID, &m.ChatID, &m.Role, &m.Content, &atts, &usage, &steps, &m.Error, &m.PersonaID, &created); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(atts), &m.Attachments); err != nil {
@@ -123,6 +123,11 @@ func (r *ChatRepo) Messages(ctx context.Context, chatID string) ([]model.ChatMes
 		if usage != "" {
 			m.Usage = &model.ChatUsage{}
 			if err := json.Unmarshal([]byte(usage), m.Usage); err != nil {
+				return nil, err
+			}
+		}
+		if steps != "" {
+			if err := json.Unmarshal([]byte(steps), &m.Steps); err != nil {
 				return nil, err
 			}
 		}

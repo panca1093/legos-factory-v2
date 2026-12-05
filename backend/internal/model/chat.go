@@ -80,6 +80,13 @@ type ChatUsage struct {
 	RepoProject   string         `json:"repo_project,omitempty"`
 }
 
+type ChatStep struct {
+	Name   string `json:"name"`
+	Target string `json:"target"`
+	Failed bool   `json:"failed"`
+	Class  string `json:"class,omitempty"`
+}
+
 type ChatMessage struct {
 	ID          int64            `json:"id"`
 	ChatID      string           `json:"chat_id"`
@@ -87,6 +94,7 @@ type ChatMessage struct {
 	Content     string           `json:"content"`
 	Attachments []ChatAttachment `json:"attachments"`
 	Usage       *ChatUsage       `json:"usage,omitempty"`
+	Steps       []ChatStep       `json:"steps,omitempty"`
 	Error       string           `json:"error,omitempty"` // set on an assistant reply that failed or was interrupted; Content holds what streamed before
 	PersonaID   string           `json:"persona_id,omitempty"` // the agent that wrote an assistant reply
 	CreatedAt   time.Time        `json:"created_at"`

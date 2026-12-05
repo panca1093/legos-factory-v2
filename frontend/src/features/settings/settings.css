@@ -532,3 +532,19 @@ input.num {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.settings-section .card-list > .agent-group {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+.agent-group > .agent-acct {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+.settings-section .card-list > .agent-group:hover { box-shadow: none; }

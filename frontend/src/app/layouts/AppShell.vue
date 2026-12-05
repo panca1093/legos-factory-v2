@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { RouterView, useRoute, useRouter } from "vue-router";
-import { LogOut, Moon, PanelLeft, PanelRight, Sun } from "lucide-vue-next";
+import { ArrowLeft, ArrowRight, PanelLeft, PanelRight } from "lucide-vue-next";
 import { inMonaco } from "./inMonaco";
-import { useSession } from "../../stores/session";
 import { useFactory } from "../../stores/factory";
 import { useChats } from "../../stores/chats";
 import { usePersonas } from "../../stores/personas";
@@ -14,27 +13,38 @@ import { GENERAL_SPACE } from "../../features/workspace/workspace";
 import AddProjectDialog from "../../features/factory/work-orders/AddProjectDialog.vue";
 import ProjectRail from "../../features/projects/ProjectRail.vue";
 import IconButton from "../../components/ui/IconButton.vue";
-import Popover from "../../components/ui/Popover.vue";
 import Toast from "../../components/ui/Toast.vue";
 import CommandPalette from "./CommandPalette.vue";
 import ShellSidebar from "./ShellSidebar.vue";
+import { dragWindow, nativeBridge } from "./windowDrag";
+import ThreadTabs from "../../features/workspace/ThreadTabs.vue";
 
-const session = useSession(),
-  factory = useFactory(),
+const factory = useFactory(),
   chats = useChats(),
   personas = usePersonas(),
   route = useRoute(),
   router = useRouter(),
   ui = useWorkspaceUi();
-const { theme, toggleTheme } = useTheme();
-const menuOpen = ref(false),
-  error = ref("");
+useTheme();
+const error = ref("");
 
+// vue-router keeps the neighbouring entries in history.state, so these follow every navigation.
+const canBack = ref(false),
+  canForward = ref(false);
+const syncHistory = () => {
+  canBack.value = !!window.history.state?.back;
+  canForward.value = !!window.history.state?.forward;
+};
+syncHistory();
+const stopHistory = router.afterEach(syncHistory);
 const isThread = computed(() => route.name === "thread");
 const inProject = computed(() => /^\/projects\/[^/]+/.test(route.path));
 const bare = computed(() => !!route.meta.bare);
 const crumb = computed(() => {
-  if (!isThread.value) return [String(route.meta.title ?? "Legos")];
+  if (!isThread.value) {
+    const title = String(route.meta.title ?? "Legos");
+    return title === "Legos" ? ["Legos"] : ["Legos", title];
+  }
   const space = String(route.params.projectId);
   const chat = chats.chats.find((c) => c.id === route.params.chatId);
   return [
@@ -44,15 +54,6 @@ const crumb = computed(() => {
     chatTitle(chat),
   ];
 });
-const initials = computed(
-  () =>
-    session.user?.name
-      .split(" ")
-      .slice(0, 2)
-      .map((n) => n[0])
-      .join("") ?? "?",
-);
-
 function shortcut(e: KeyboardEvent) {
   if (!(e.metaKey || e.ctrlKey) || inMonaco(e)) return;
   const key = e.key.toLowerCase();
@@ -85,27 +86,45 @@ onMounted(async () => {
   ) as PromiseRejectedResult | undefined;
   if (bad) error.value = (bad.reason as Error).message;
 });
-onBeforeUnmount(() => document.removeEventListener("keydown", shortcut));
-async function logout() {
-  try {
-    await session.logout();
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e);
-  }
-}
+onBeforeUnmount(() => {
+  document.removeEventListener("keydown", shortcut);
+  stopHistory();
+});
 </script>
 <template>
   <a class="skip" href="#main">Skip to content</a>
   <div class="lg-app">
-    <header class="lg-titlebar">
-      <IconButton
-        class="lg-tb-btn"
-        :label="ui.sideOpen.value ? 'Hide sidebar' : 'Show sidebar'"
-        :aria-pressed="ui.sideOpen.value"
-        @click="ui.sideOpen.value = !ui.sideOpen.value"
-        ><PanelLeft class="icon"
-      /></IconButton>
-      <div class="crumb">
+    <header
+      class="lg-titlebar"
+      :class="{ native: !!nativeBridge }"
+      @mousedown="dragWindow"
+    >
+      <div class="lg-tb-lead" :class="{ side: ui.sideOpen.value }">
+        <span class="lg-tb-name">Legos</span>
+        <IconButton
+          class="lg-tb-btn"
+          :label="ui.sideOpen.value ? 'Hide sidebar' : 'Show sidebar'"
+          :aria-pressed="ui.sideOpen.value"
+          @click="ui.sideOpen.value = !ui.sideOpen.value"
+          ><PanelLeft class="icon"
+        /></IconButton>
+        <IconButton
+          class="lg-tb-btn"
+          label="Back"
+          :disabled="!canBack"
+          @click="router.back()"
+          ><ArrowLeft class="icon"
+        /></IconButton>
+        <IconButton
+          class="lg-tb-btn"
+          label="Forward"
+          :disabled="!canForward"
+          @click="router.forward()"
+          ><ArrowRight class="icon"
+        /></IconButton>
+      </div>
+      <ThreadTabs v-if="ui.tabs.value.length" />
+      <div v-else class="crumb">
         <template v-for="(c, i) in crumb" :key="i">
           <span v-if="i" aria-hidden="true">/</span>
           <b v-if="i === crumb.length - 1">{{ c }}</b>
@@ -121,31 +140,6 @@ async function logout() {
         @click="ui.panelOpen.value = !ui.panelOpen.value"
         ><PanelRight class="icon"
       /></IconButton>
-      <IconButton class="lg-tb-btn" label="Switch theme" @click="toggleTheme"
-        ><Moon v-if="theme === 'light'" class="icon" /><Sun v-else class="icon"
-      /></IconButton>
-      <Popover v-model:open="menuOpen">
-        <template #trigger="{ toggle }">
-          <button
-            type="button"
-            class="lg-avatar sm"
-            style="border: 0; cursor: pointer"
-            aria-label="Account menu"
-            :aria-expanded="menuOpen"
-            @click="toggle"
-          >
-            {{ initials }}
-          </button>
-        </template>
-        <div class="head">
-          <strong>{{ session.user?.name }}</strong><small>{{
-            session.user?.role.toLowerCase()
-          }}</small>
-        </div>
-        <button type="button" @click="logout">
-          <LogOut class="icon" />Sign out
-        </button>
-      </Popover>
     </header>
     <div class="lg-shell" :class="{ 'no-side': !ui.sideOpen.value }">
       <template v-if="ui.sideOpen.value">

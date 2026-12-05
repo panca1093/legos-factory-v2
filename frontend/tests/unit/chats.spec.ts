@@ -101,6 +101,18 @@ describe("recency grouping", () => {
 });
 
 describe("markdown", () => {
+  it("renders tables, rules and heading levels", () => {
+    const html = renderMarkdown(
+      "## Concept\n---\n### 1. Services\n| Step | Service |\n| :--- | :--- |\n| A | `lsm-api` |\n| B | <x> |\nafter",
+    );
+    expect(html).toContain("<h3>Concept</h3><hr><h4>1. Services</h4>");
+    expect(html).toContain(
+      "<thead><tr><th>Step</th><th>Service</th></tr></thead>",
+    );
+    expect(html).toContain("<td>A</td><td><code>lsm-api</code></td>");
+    expect(html).toContain("<td>&lt;x&gt;</td>");
+    expect(html).toContain("</table></div><p>after</p>");
+  });
   it("escapes raw HTML and only links http(s)", () => {
     const html = renderMarkdown(
       "<img src=x onerror=alert(1)> [ok](https://x.dev/a?b=1&c=2) [bad](javascript:alert(1)) **b**",
@@ -184,6 +196,16 @@ describe("composer", () => {
     await w.find("textarea").setValue("a".repeat(33 * 1024));
     expect(w.find("button.ch-send").attributes("disabled")).toBeDefined();
     expect(w.text()).toContain("too long");
+  });
+  it("shows Stop while busy when canStop is enabled and emits stop", async () => {
+    const w = mount(ChatComposer, {
+      props: { models, busy: true, canStop: true },
+    });
+    const stop = w.find('button[aria-label="Stop"]');
+    expect(stop.exists()).toBe(true);
+    expect(stop.attributes("disabled")).toBeUndefined();
+    await stop.trigger("click");
+    expect(w.emitted("stop")).toHaveLength(1);
   });
 });
 

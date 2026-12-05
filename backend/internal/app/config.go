@@ -11,10 +11,29 @@ import (
 )
 
 func LoadConfig() (*model.Config, error) {
+	return loadConfig("./data", env("FACTORY_AUTH_MODE", "dev"))
+}
+
+func LoadDesktopConfig() (*model.Config, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := loadConfig(filepath.Join(home, ".legos-factory"), "dev")
+	if err != nil {
+		return nil, err
+	}
+	if _, explicit := os.LookupEnv("FACTORY_HARNESS"); !explicit {
+		cfg.Harness = "acp"
+	}
+	return cfg, nil
+}
+
+func loadConfig(dataDir, authMode string) (*model.Config, error) {
 	c := &model.Config{
 		Addr:              env("FACTORY_ADDR", "127.0.0.1:8080"),
-		DataDir:           env("FACTORY_DATA_DIR", "./data"),
-		AuthMode:          strings.ToLower(env("FACTORY_AUTH_MODE", "dev")),
+		DataDir:           env("FACTORY_DATA_DIR", dataDir),
+		AuthMode:          strings.ToLower(authMode),
 		DevUserID:         env("FACTORY_DEV_USER_ID", "usr-dev"),
 		DevUserName:       env("FACTORY_DEV_USER_NAME", "Local Developer"),
 		OIDCIssuer:        env("FACTORY_OIDC_ISSUER", ""),

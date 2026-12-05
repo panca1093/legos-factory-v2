@@ -245,7 +245,7 @@ func TestPersonaSoulModelAndHarnessReachTheTurn(t *testing.T) {
 	r.chat.Harness = base
 	other := &chatPlain{reply: "from codex"}
 	var ranHarness string
-	r.chat.PersonaRunner = func(_ context.Context, _, id string) (Harness, []string, []string, error) {
+	r.chat.PersonaRunner = func(_ context.Context, _, id, _ string) (Harness, []string, []string, error) {
 		ranHarness = id
 		return other, []string{"X=1"}, []string{"--acct"}, nil
 	}

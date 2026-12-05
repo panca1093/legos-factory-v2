@@ -315,3 +315,182 @@ func (*permKeeper) Continue(context.Context, string, model.AgentRequest) (model.
 	return nil, model.ErrAgentSessionNotFound
 }
 func (*permKeeper) Close(string) {}
+
+type blockingChatHarness struct {
+	mu        sync.Mutex
+	cancelled []string
+	started   chan struct{}
+	unblock   chan struct{}
+	partial   string
+	askPerm   bool
+}
+
+func (*blockingChatHarness) Name() string { return "blocking" }
+
+func (h *blockingChatHarness) Start(_ context.Context, req model.AgentRequest) (model.AgentSession, error) {
+	go func() {
+		if h.partial != "" && req.OnText != nil {
+			req.OnText(h.partial)
+		}
+		if h.askPerm && req.OnPermission != nil {
+			req.OnPermission(context.Background(), model.PermissionRequest{Server: "docs", Tool: "write", Input: map[string]any{"id": 1}})
+		}
+		close(h.started)
+	}()
+	return idSession("s-block"), nil
+}
+
+func (h *blockingChatHarness) Cancel(_ context.Context, sessionID string) error {
+	h.mu.Lock()
+	h.cancelled = append(h.cancelled, sessionID)
+	h.mu.Unlock()
+	select {
+	case <-h.unblock:
+	default:
+		close(h.unblock)
+	}
+	return nil
+}
+
+func (h *blockingChatHarness) Result(ctx context.Context, _ string) (model.AgentResult, error) {
+	select {
+	case <-h.unblock:
+		return model.AgentResult{}, context.Canceled
+	case <-ctx.Done():
+		return model.AgentResult{}, ctx.Err()
+	}
+}
+
+func (h *blockingChatHarness) wasCancelled() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.cancelled) > 0
+}
+
+func TestChatStopCancelsBlockedHarnessAndPreservesPartial(t *testing.T) {
+	h := &blockingChatHarness{started: make(chan struct{}), unblock: make(chan struct{}), partial: "partial reply"}
+	r := newChatRig(t, h)
+	ctx := context.Background()
+	ch, err := r.chat.Create(ctx, r.ana, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs := make(chan ChatEvent, 16)
+	done := make(chan error, 1)
+	go func() {
+		done <- r.chat.Send(ctx, r.ana, ch.ID, ChatSend{Content: "go"}, func(ev ChatEvent) { evs <- ev })
+	}()
+	<-h.started
+	if err := r.chat.Stop(ctx, r.bob, ch.ID); !errors.Is(err, model.ErrChatNotFound) {
+		t.Fatalf("other user stop: %v", err)
+	}
+	if err := r.chat.Stop(ctx, r.ana, ch.ID); err != nil {
+		t.Fatalf("owner stop: %v", err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	if !h.wasCancelled() {
+		t.Fatal("harness Cancel must be called")
+	}
+	var last ChatEvent
+	for len(evs) > 0 {
+		last = <-evs
+	}
+	if last.Kind != "error" || last.Error != ErrChatStopped.Error() || last.Message == nil || last.Message.Content != "partial reply" {
+		t.Fatalf("terminal event: %+v", last)
+	}
+	msgs, err := r.chat.Messages(ctx, r.ana, ch.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(msgs) != 2 || msgs[1].Content != "partial reply" || msgs[1].Error != ErrChatStopped.Error() {
+		t.Fatalf("stored messages: %+v", msgs)
+	}
+}
+
+func TestChatStopSettlesWaitingApproval(t *testing.T) {
+	h := &blockingChatHarness{started: make(chan struct{}), unblock: make(chan struct{}), partial: "before ask", askPerm: true}
+	r := newChatRig(t, h)
+	ctx := context.Background()
+	ch, err := r.chat.Create(ctx, r.ana, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs := make(chan ChatEvent, 16)
+	done := make(chan error, 1)
+	go func() {
+		done <- r.chat.Send(ctx, r.ana, ch.ID, ChatSend{Content: "go"}, func(ev ChatEvent) { evs <- ev })
+	}()
+	waitFor := func(kind string) ChatEvent {
+		t.Helper()
+		for {
+			select {
+			case ev := <-evs:
+				if ev.Kind == kind {
+					return ev
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatalf("timed out waiting for %s", kind)
+			}
+		}
+	}
+	waitFor("permission")
+	if err := r.chat.Stop(ctx, r.ana, ch.ID); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	if res := waitFor("permission_resolved"); res.Outcome != "expired" {
+		t.Fatalf("resolved: %+v", res)
+	}
+	if term := waitFor("error"); term.Error != ErrChatStopped.Error() || term.Message == nil || term.Message.Content != "before ask" {
+		t.Fatalf("terminal: %+v", term)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	if !h.wasCancelled() {
+		t.Fatal("harness Cancel must be called")
+	}
+	title := "free"
+	if _, err := r.chat.Update(ctx, r.ana, ch.ID, &title, nil, nil); err != nil {
+		t.Fatalf("chat must not stay busy: %v", err)
+	}
+}
+
+func TestChatStopAllAndPersistedSteps(t *testing.T) {
+	h := &blockingChatHarness{started: make(chan struct{}), unblock: make(chan struct{}), partial: "working"}
+	r := newChatRig(t, h)
+	ctx := context.Background()
+	ch, err := r.chat.Create(ctx, r.ana, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- r.chat.Send(ctx, r.ana, ch.ID, ChatSend{Content: "go"}, func(ChatEvent) {})
+	}()
+	<-h.started
+	r.chat.StopAll(ctx)
+	if err := <-done; err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	if !h.wasCancelled() {
+		t.Fatal("StopAll must cancel active harness")
+	}
+	m := &model.ChatMessage{
+		ChatID: ch.ID, Role: "assistant", Content: "done",
+		Steps:     []model.ChatStep{{Name: "read", Target: "README.md", Class: "read"}},
+		CreatedAt: time.Now(),
+	}
+	if err := r.chat.Store.AddMessage(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	msgs, err := r.chat.Messages(ctx, r.ana, ch.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := msgs[len(msgs)-1].Steps
+	if len(got) != 1 || got[0].Name != "read" || got[0].Target != "README.md" || got[0].Class != "read" {
+		t.Fatalf("persisted steps: %+v", got)
+	}
+}

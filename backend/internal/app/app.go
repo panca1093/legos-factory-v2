@@ -56,7 +56,7 @@ type App struct {
 
 // Build resolves configuration, opens the database, wires domains and
 // constructs the HTTP server. It does not start background work.
-func Build(cfg *model.Config, log *slog.Logger) (*App, error) {
+func Build(cfg *model.Config, log *slog.Logger) (_ *App, err error) {
 	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
 		return nil, err
 	}
@@ -65,6 +65,11 @@ func Build(cfg *model.Config, log *slog.Logger) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer func() {
+		if err != nil {
+			_ = db.Close()
+		}
+	}()
 
 	bus := httpapi.NewBus()
 	woRepo := &store.WorkOrderRepo{DB: db}
@@ -412,7 +417,7 @@ func Build(cfg *model.Config, log *slog.Logger) (*App, error) {
 	srv.Skills, srv.Chat.Skills, personas.SkillNames = skillsCatalog, skillsCatalog, skillsCatalog
 	srv.Hub.Skills = usecase.HubSkills{S: skillsCatalog}
 	if acpMode {
-		srv.Chat.PersonaRunner = func(ctx context.Context, userID, id string) (usecase.Harness, []string, []string, error) {
+		srv.Chat.PersonaRunner = func(ctx context.Context, userID, id, account string) (usecase.Harness, []string, []string, error) {
 			if err := agents.Ready(ctx, id); err != nil {
 				return nil, nil, nil, err
 			}
@@ -420,11 +425,12 @@ func Build(cfg *model.Config, log *slog.Logger) (*App, error) {
 			if err != nil {
 				return nil, nil, nil, fmt.Errorf("%w: %v", model.ErrPermanent, err)
 			}
-			env, args, err := agents.RunEnv(ctx, id, userID, model.AgentChat)
+			env, args, _, err := agents.PersonaEnv(ctx, id, userID, account)
 			return h, env, args, err
 		}
-		srv.Chat.PersonaAccount = func(ctx context.Context, userID, id string) usecase.RunAccount {
-			return agents.RunAccount(ctx, id, userID, model.AgentChat)
+		srv.Chat.PersonaAccount = func(ctx context.Context, userID, id, account string) usecase.RunAccount {
+			_, _, acct, _ := agents.PersonaEnv(ctx, id, userID, account)
+			return acct
 		}
 	}
 

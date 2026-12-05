@@ -329,7 +329,11 @@ export interface AgentAccount {
   who?: string;
   plan?: string;
   expires_at?: string;
-  usage?: { session?: UsageWindow; week?: UsageWindow };
+  usage?: {
+    session?: UsageWindow;
+    week?: UsageWindow;
+    groups?: { name: string; session?: UsageWindow; week?: UsageWindow }[];
+  };
   usage_error?: string;
   status_note?: string;
   login_command?: string;

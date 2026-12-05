@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { toneOf } from "./tone";
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, ref } from "vue";
 import { Copy, MoreHorizontal } from "lucide-vue-next";
 import Popover from "../../components/ui/Popover.vue";
 import {
@@ -12,6 +12,7 @@ import {
   type NewAccount,
 } from "../../types/api";
 import { resetsIn } from "../../composables/presentation";
+import { usePersonas } from "../../stores/personas";
 
 const props = defineProps<{
   agent: AgentInfo;
@@ -22,7 +23,13 @@ const props = defineProps<{
 const emit = defineEmits<{ changed: []; error: [string] }>();
 
 const base = computed(() => `/api/v1/agents/${props.agent.id}`);
-const active = computed(() => props.agent.accounts.find((a) => a.active));
+// The harness card shows its login; API-key accounts have cards of their own.
+const active = computed(() => {
+  const logins = props.agent.accounts.filter((a) => !a.api);
+  return (
+    logins.find((a) => a.active) ?? logins.find((a) => a.system) ?? logins[0]
+  );
+});
 const busy = ref(false);
 const menu = ref(false);
 
@@ -216,26 +223,24 @@ function remove(a: AgentAccount) {
     return;
   void run(() => api.del(`${base.value}/accounts/${a.id}`));
 }
-const roleLabels: Record<string, string> = {
-  foreman: "Foreman",
-  architect: "Architect",
-  builder: "Builder",
-  inspector: "Inspector",
-  chat: "Chat",
-};
-const chipRoles = computed(() =>
-  Object.keys(roleLabels).filter((r) =>
-    (props.agent.roles_allowed as string[]).includes(r),
-  ),
+const loginAccounts = computed(() =>
+  props.agent.accounts.filter((a) => !a.api),
 );
-const holds = (a: AgentAccount, r: string) => (a.roles ?? []).includes(r);
-const unassigned = computed(() =>
-  chipRoles.value.filter((r) => !props.agent.accounts.some((x) => holds(x, r))),
-);
-const coversUnassigned = (a: AgentAccount) =>
-  a.active && (chipRoles.value.length === 0 || unassigned.value.length > 0);
-const holdsRole = (a: AgentAccount) => chipRoles.value.some((r) => holds(a, r));
-const inUse = (a: AgentAccount) => holdsRole(a) || coversUnassigned(a);
+const apiAccounts = computed(() => props.agent.accounts.filter((a) => a.api));
+const formOrder = computed(() => {
+  const i = apiAccounts.value.findIndex((a) => a.id === editingId.value);
+  return i < 0 ? 1 : 2 * i + 3;
+});
+const personas = usePersonas();
+// usedBy names the agents on this harness whose pinned account is one of accs; unpinned agents run on the default.
+const usedBy = (accs: AgentAccount[]) =>
+  personas.personas
+    .filter(
+      (p) =>
+        p.harness === props.agent.id &&
+        accs.some((a) => (p.account ? p.account === a.id : a.active)),
+    )
+    .map((p) => p.name);
 const mappedLine = (a: AgentAccount) =>
   a.api
     ? [
@@ -245,39 +250,6 @@ const mappedLine = (a: AgentAccount) =>
           .map((k) => `${k}→${a.api!.models[k]}`),
       ].join(" · ")
     : "";
-const heldElsewhere = (a: AgentAccount, r: string) =>
-  holds(a, r)
-    ? undefined
-    : props.agent.accounts.find((x) => x.id !== a.id && holds(x, r));
-const chipLabel = (a: AgentAccount, r: string) => {
-  const other = heldElsewhere(a, r);
-  return other ? `${roleLabels[r]} · on ${other.label}` : roleLabels[r];
-};
-
-// the chips build their body from props, so they stay locked until the parent's reload hands over a new agent
-const settling = ref(false);
-let settleTimer: ReturnType<typeof setTimeout> | undefined;
-watch(
-  () => props.agent,
-  () => {
-    settling.value = false;
-    clearTimeout(settleTimer);
-  },
-);
-onBeforeUnmount(() => clearTimeout(settleTimer));
-async function toggleRole(a: AgentAccount, r: string) {
-  const ok = await run(() =>
-    api.put(`${base.value}/accounts/${a.id}/roles`, {
-      roles: holds(a, r)
-        ? (a.roles ?? []).filter((x) => x !== r)
-        : [...(a.roles ?? []), r],
-    }),
-  );
-  if (!ok) return;
-  settling.value = true;
-  clearTimeout(settleTimer);
-  settleTimer = setTimeout(() => (settling.value = false), 5000);
-}
 const refresh = () =>
   run(async () => {
     if (active.value)
@@ -319,160 +291,196 @@ const showBars = computed(() => {
 });
 </script>
 <template>
-  <div class="agent-acct" :data-agent="agent.id">
-    <div class="agent-head">
-      <span
-        class="provider-logo"
-        :data-tone="toneOf(agent.name)"
-        aria-hidden="true"
-        >{{ agent.name[0] }}</span
-      >
-      <div class="grow">
-        <h3>
-          {{ agent.name }} <span class="mono">{{ agent.command }}</span>
-        </h3>
-        <p v-if="!agent.enabled" class="status">Turned off</p>
-        <p
-          v-else-if="!active || active.status === 'signed_out'"
-          class="status bad"
+  <div class="agent-group" :data-agent="agent.id">
+    <div class="agent-acct" style="order: 0">
+      <div class="agent-head">
+        <span
+          class="provider-logo"
+          :data-tone="toneOf(agent.name)"
+          aria-hidden="true"
+          >{{ agent.name[0] }}</span
         >
-          Not signed in
-        </p>
-        <p v-else class="status">
-          {{ active.who || active.label }}
-          <template v-if="active.status === 'unknown'">
-            · {{ active.status_note || "status unknown" }}</template
-          >
-        </p>
-      </div>
-      <button
-        v-if="agent.enabled && canWrite && signInTarget"
-        class="btn primary small"
-        :disabled="busy"
-        @click="showSignIn(signInTarget)"
-      >
-        Sign in
-      </button>
-      <label class="switch"
-        ><input
-          type="checkbox"
-          :aria-label="`Use ${agent.name}`"
-          :checked="agent.enabled"
-          :disabled="!canWrite || busy"
-          @change="toggle($event.target as HTMLInputElement)" /><span></span
-      ></label>
-      <Popover v-if="canWrite" v-model:open="menu">
-        <template #trigger="{ toggle: t, open }">
-          <button
-            class="btn small icon-only"
-            type="button"
-            :aria-label="`More for ${agent.name}`"
-            aria-haspopup="menu"
-            :aria-expanded="open"
-            @click="t"
-          >
-            <MoreHorizontal class="icon" aria-hidden="true" />
-          </button>
-        </template>
-        <button
-          type="button"
-          role="menuitem"
-          :disabled="!credentialsConfigured || agent.id === 'antigravity'"
-          @click="startAdd"
-        >
-          Add account
-        </button>
-        <button type="button" role="menuitem" @click="refresh">
-          Refresh status
-        </button>
-      </Popover>
-    </div>
-
-    <template v-if="agent.enabled && active?.status === 'signed_in'">
-      <p v-if="!showBars" class="help" data-test="plan-line">
-        {{ planLine(active) }}
-      </p>
-      <div v-else class="usage">
-        <p v-if="active.usage_error" class="help" data-test="usage-error">
-          Usage unavailable
-        </p>
-        <div
-          v-for="m in meters(active)"
-          :key="m.key"
-          class="meter"
-          :data-meter="m.key"
-        >
-          <div class="lbl">
-            <span>{{ m.name }} · {{ resetsIn(m.w!.resets_at) }}</span
-            ><span>{{ Math.round(m.w!.used_pct) }}%</span>
-          </div>
-          <div
-            class="bar"
-            role="progressbar"
-            :aria-label="`${agent.name} ${m.name.toLowerCase()} usage`"
-            aria-valuemin="0"
-            aria-valuemax="100"
-            :aria-valuenow="Math.round(m.w!.used_pct)"
-          >
-            <i
-              :class="{ warn: m.w!.used_pct > 85 }"
-              :style="{ width: Math.min(100, m.w!.used_pct) + '%' }"
-            ></i>
-          </div>
-        </div>
-      </div>
-      <p v-if="weekLine" class="help" data-test="week-line">{{ weekLine }}</p>
-    </template>
-
-    <div v-if="agent.accounts.length > 1" class="accounts">
-      <div
-        v-for="a in agent.accounts"
-        :key="a.id"
-        class="acct"
-        :class="{ active: a.active, idle: !inUse(a) }"
-        :data-state="inUse(a) ? 'in-use' : 'idle'"
-      >
         <div class="grow">
-          <b>{{ a.label }}</b>
-          <span class="help">
-            {{ a.who
-            }}<template v-if="a.status === 'signed_out'"> · signed out</template
-            ><template v-if="a.status_note">
-              · {{ a.status_note }}</template
-            ></span
+          <h3>
+            {{ agent.name }} <span class="mono">{{ agent.command }}</span>
+          </h3>
+          <p v-if="!agent.enabled" class="status">Turned off</p>
+          <p
+            v-else-if="!active || active.status === 'signed_out'"
+            class="status bad"
           >
-          <span v-if="a.api" class="help mono" data-test="mapped-models">{{
-            mappedLine(a)
-          }}</span>
-          <span v-if="a.api" class="help" data-test="account-week-line">{{
-            weekOf(a)
-          }}</span>
+            Not signed in
+          </p>
+          <p v-else class="status">
+            {{ active.who || active.label }}
+            <template v-if="active.status === 'unknown'">
+              · {{ active.status_note || "status unknown" }}</template
+            >
+          </p>
         </div>
         <button
-          v-if="canWrite && a.status === 'signed_out' && a !== signInTarget"
-          class="btn small"
-          :aria-label="`Sign in ${a.label}`"
+          v-if="agent.enabled && canWrite && signInTarget"
+          class="btn primary small"
           :disabled="busy"
-          @click="showSignIn(a)"
+          @click="showSignIn(signInTarget)"
         >
           Sign in
         </button>
-        <span v-if="!inUse(a)" class="pill idle-pill">Idle</span>
-        <span v-else-if="coversUnassigned(a)" class="pill green"
-          >In use · unassigned roles</span
+        <label class="switch"
+          ><input
+            type="checkbox"
+            :aria-label="`Use ${agent.name}`"
+            :checked="agent.enabled"
+            :disabled="!canWrite || busy"
+            @change="toggle($event.target as HTMLInputElement)" /><span></span
+        ></label>
+        <Popover v-if="canWrite" v-model:open="menu">
+          <template #trigger="{ toggle: t, open }">
+            <button
+              class="btn small icon-only"
+              type="button"
+              :aria-label="`More for ${agent.name}`"
+              aria-haspopup="menu"
+              :aria-expanded="open"
+              @click="t"
+            >
+              <MoreHorizontal class="icon" aria-hidden="true" />
+            </button>
+          </template>
+          <button
+            type="button"
+            role="menuitem"
+            :disabled="!credentialsConfigured || agent.id === 'antigravity'"
+            @click="startAdd"
+          >
+            Add account
+          </button>
+          <button type="button" role="menuitem" @click="refresh">
+            Refresh status
+          </button>
+        </Popover>
+      </div>
+
+      <template v-if="agent.enabled && active?.status === 'signed_in'">
+        <p v-if="!showBars" class="help" data-test="plan-line">
+          {{ planLine(active) }}
+        </p>
+        <div v-else class="usage">
+          <p v-if="active.usage_error" class="help" data-test="usage-error">
+            Usage unavailable
+          </p>
+          <div
+            v-for="m in meters(active)"
+            :key="m.key"
+            class="meter"
+            :data-meter="m.key"
+          >
+            <div class="lbl">
+              <span>{{ m.name }} · {{ resetsIn(m.w!.resets_at) }}</span
+              ><span>{{ Math.round(m.w!.used_pct) }}%</span>
+            </div>
+            <div
+              class="bar"
+              role="progressbar"
+              :aria-label="`${agent.name} ${m.name.toLowerCase()} usage`"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              :aria-valuenow="Math.round(m.w!.used_pct)"
+            >
+              <i
+                :class="{ warn: m.w!.used_pct > 85 }"
+                :style="{ width: Math.min(100, m.w!.used_pct) + '%' }"
+              ></i>
+            </div>
+          </div>
+        </div>
+        <p v-if="weekLine" class="help" data-test="week-line">{{ weekLine }}</p>
+      </template>
+
+      <p v-if="usedBy(loginAccounts).length" class="help" data-test="used-by">
+        Used by {{ usedBy(loginAccounts).join(", ") }}
+      </p>
+      <div
+        v-if="loginAccounts.length > 1 || apiAccounts.some((a) => a.active)"
+        class="accounts"
+      >
+        <div
+          v-for="a in loginAccounts"
+          :key="a.id"
+          class="acct"
+          :class="{ active: a.active }"
         >
-        <span v-else class="pill green">In use</span>
-        <button
-          v-if="canWrite && !a.active"
-          class="btn small"
-          :aria-label="`Use ${a.label}`"
-          :disabled="busy"
-          @click="use(a)"
+          <div class="grow">
+            <b>{{ a.label }}</b>
+            <span class="help">
+              {{ a.who
+              }}<template v-if="a.status === 'signed_out'">
+                · signed out</template
+              ><template v-if="a.status_note">
+                · {{ a.status_note }}</template
+              ></span
+            >
+          </div>
+          <button
+            v-if="canWrite && a.status === 'signed_out' && a !== signInTarget"
+            class="btn small"
+            :aria-label="`Sign in ${a.label}`"
+            :disabled="busy"
+            @click="showSignIn(a)"
+          >
+            Sign in
+          </button>
+          <span v-if="a.active" class="pill green">Default</span>
+          <button
+            v-else-if="canWrite"
+            class="btn small"
+            :aria-label="`Use ${a.label}`"
+            :disabled="busy"
+            @click="use(a)"
+          >
+            Make default
+          </button>
+          <button
+            v-if="canWrite && !a.system"
+            class="btn small"
+            :aria-label="`Remove ${a.label}`"
+            :disabled="busy"
+            @click="remove(a)"
+          >
+            Remove
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div
+      v-for="(a, i) in apiAccounts"
+      :key="a.id"
+      class="agent-acct api-acct"
+      :data-account="a.id"
+      :style="{ order: 2 * i + 2 }"
+    >
+      <div class="agent-head">
+        <span
+          class="provider-logo"
+          :data-tone="toneOf(a.label)"
+          aria-hidden="true"
+          >{{ a.label[0] }}</span
         >
-          Use
-        </button>
+        <div class="grow">
+          <h3>
+            {{ a.label }} <span class="mono">via {{ agent.command }}</span>
+          </h3>
+          <p class="status">API key · {{ a.api?.host }}</p>
+        </div>
+        <span
+          v-if="a.active"
+          class="pill green"
+          title="Agents that do not pick an account run here"
+          >Default</span
+        >
         <button
-          v-if="canWrite && a.api"
+          v-if="canWrite"
           class="btn small"
           :aria-label="`Edit ${a.label}`"
           :disabled="busy"
@@ -481,7 +489,7 @@ const showBars = computed(() => {
           Edit
         </button>
         <button
-          v-if="canWrite && !a.system"
+          v-if="canWrite"
           class="btn small"
           :aria-label="`Remove ${a.label}`"
           :disabled="busy"
@@ -489,35 +497,22 @@ const showBars = computed(() => {
         >
           Remove
         </button>
-        <div
-          v-if="chipRoles.length"
-          class="role-chips"
-          role="group"
-          :aria-label="`Roles for ${a.label}`"
-        >
-          <button
-            v-for="r in chipRoles"
-            :key="r"
-            type="button"
-            class="role-chip"
-            :aria-pressed="holds(a, r)"
-            :disabled="!canWrite || busy || settling"
-            :title="chipLabel(a, r)"
-            :aria-label="chipLabel(a, r)"
-            @click="toggleRole(a, r)"
-          >
-            {{ roleLabels[r]
-            }}<small v-if="heldElsewhere(a, r)" class="chip-holder">
-              · {{ heldElsewhere(a, r)!.label }}</small
-            >
-          </button>
-        </div>
       </div>
+      <p class="help mono" data-test="mapped-models">{{ mappedLine(a) }}</p>
+      <p class="help" data-test="account-week-line">{{ weekOf(a) }}</p>
+      <p class="help" data-test="used-by">
+        {{
+          usedBy([a]).length
+            ? `Used by ${usedBy([a]).join(", ")}`
+            : "No agent runs here yet. Pick it under Runs on in an agent."
+        }}
+      </p>
     </div>
 
     <form
       v-if="adding"
-      class="inline-form"
+      class="inline-form agent-acct"
+      :style="{ order: formOrder }"
       data-test="add-account"
       @submit.prevent="saveAccount"
     >
@@ -622,7 +617,12 @@ const showBars = computed(() => {
         </button>
       </div>
     </form>
-    <div v-if="login" class="inline-form" data-test="login-steps">
+    <div
+      v-if="login"
+      class="inline-form agent-acct"
+      style="order: 1"
+      data-test="login-steps"
+    >
       <template v-if="login.command">
         <p class="help">
           Run this in a terminal and sign in, then come back here.

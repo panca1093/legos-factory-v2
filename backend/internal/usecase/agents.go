@@ -50,7 +50,7 @@ var AgentSpecs = []AgentSpec{
 		statusCmd:   []string{"codex", "login", "status"}, loginCmd: []string{"codex", "login", "--device-auth"}},
 	{ID: "antigravity", Name: "Antigravity", Command: []string{"agy", "acp"},
 		InstallHint: "install the Antigravity CLI (agy) and sign in with `agy`", Roles: allRoles,
-		statusCmd: []string{"agy", "usage"}, loginCmd: []string{"agy", "acp", "--login"}},
+		statusCmd: []string{"agy", "usage", "--json"}, loginCmd: []string{"agy", "acp", "--login"}},
 	{ID: "opencode", Name: "OpenCode", Command: []string{"opencode", "acp"},
 		InstallHint: "curl -fsSL https://opencode.ai/install | bash", Roles: allRoles,
 		statusCmd: []string{"opencode", "auth", "list", "--standalone"}, loginCmd: []string{"opencode", "auth", "login", "--standalone"}},
@@ -162,15 +162,23 @@ type accountStatus struct {
 	Who, Plan string
 	ExpiresAt *time.Time
 	Note      string
+	Usage     *AccountUsage
 	api       bool
 }
 
 type UsageWindow struct {
 	UsedPct  float64   `json:"used_pct"`
-	ResetsAt time.Time `json:"resets_at"`
+	ResetsAt time.Time `json:"resets_at,omitzero"`
 }
 
 type AccountUsage struct {
+	Session *UsageWindow `json:"session,omitempty"`
+	Week    *UsageWindow `json:"week,omitempty"`
+	Groups  []UsageGroup `json:"groups,omitempty"`
+}
+
+type UsageGroup struct {
+	Name    string       `json:"name"`
 	Session *UsageWindow `json:"session,omitempty"`
 	Week    *UsageWindow `json:"week,omitempty"`
 }
@@ -519,6 +527,8 @@ func (a *Agents) accountView(ctx context.Context, spec AgentSpec, acc model.Agen
 		if !st.api {
 			av.Usage, av.UsageError = a.claudeUsage(ctx, acc, fresh)
 		}
+	case "antigravity":
+		av.Usage = st.Usage
 	}
 	return av
 }
@@ -629,6 +639,11 @@ func parseStatus(agent string, out []byte, runErr error) accountStatus {
 		}
 		return unknown
 	case "antigravity":
+		if runErr == nil {
+			if usage, ok := parseAntigravityUsage([]byte(text)); ok {
+				return accountStatus{Status: "signed_in", Usage: usage}
+			}
+		}
 		if runErr == nil && strings.Contains(text, "Limit Remaining") {
 			return accountStatus{Status: "signed_in"}
 		}
@@ -661,6 +676,52 @@ func (a *Agents) usageCached(key string, ttl time.Duration, fresh bool) (cachedU
 	defer a.mu.Unlock()
 	c, ok := a.usage[key]
 	return c, ok && !fresh && a.now().Sub(c.at) < ttl
+}
+
+func parseAntigravityUsage(data []byte) (*AccountUsage, bool) {
+	var reply struct {
+		Status  string `json:"status"`
+		Command struct {
+			Name string `json:"name"`
+			Data struct {
+				Groups []struct {
+					Name    string `json:"name"`
+					Buckets []struct {
+						Window    string   `json:"window"`
+						Remaining *float64 `json:"remaining_fraction"`
+						ResetTime string   `json:"reset_time"`
+					} `json:"buckets"`
+				} `json:"groups"`
+			} `json:"data"`
+		} `json:"command"`
+	}
+	if err := json.Unmarshal(data, &reply); err != nil || reply.Status != "SUCCESS" || reply.Command.Name != "usage" {
+		return nil, false
+	}
+	usage := &AccountUsage{}
+	for _, g := range reply.Command.Data.Groups {
+		group := UsageGroup{Name: g.Name}
+		for _, b := range g.Buckets {
+			if b.Remaining == nil || *b.Remaining < 0 || *b.Remaining > 1 {
+				continue
+			}
+			reset, _ := time.Parse(time.RFC3339, b.ResetTime)
+			if reset.Unix() <= 0 {
+				reset = time.Time{}
+			}
+			window := &UsageWindow{UsedPct: (1 - *b.Remaining) * 100, ResetsAt: reset}
+			switch b.Window {
+			case "5h":
+				group.Session = window
+			case "weekly":
+				group.Week = window
+			}
+		}
+		if group.Session != nil || group.Week != nil {
+			usage.Groups = append(usage.Groups, group)
+		}
+	}
+	return usage, true
 }
 
 func (a *Agents) putUsage(key string, c cachedUsage) {

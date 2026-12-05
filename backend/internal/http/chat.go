@@ -133,6 +133,13 @@ func (s *Server) handleChatModels(c echo.Context) error {
 	return c.JSON(http.StatusOK, list)
 }
 
+func (s *Server) handleChatStop(c echo.Context) error {
+	if err := s.Chat.Stop(c.Request().Context(), currentUser(c), c.Param("id")); err != nil {
+		return chatError(c, err)
+	}
+	return c.NoContent(http.StatusNoContent)
+}
+
 func (s *Server) handleChatPermission(c echo.Context) error {
 	var req struct {
 		Decision string `json:"decision"`

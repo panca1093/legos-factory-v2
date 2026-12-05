@@ -2,7 +2,6 @@
 import { computed, onMounted, ref } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import { ArrowLeft, ArrowDown, ArrowUp } from "lucide-vue-next";
-import Button from "../../components/ui/Button.vue";
 import SearchField from "../../components/ui/SearchField.vue";
 import { useFactory } from "../../stores/factory";
 import { useSession } from "../../stores/session";
@@ -12,6 +11,7 @@ import AgentsSection from "../settings/AgentsSection.vue";
 import ConnectionsSection from "../settings/ConnectionsSection.vue";
 import SkillsSection from "../settings/SkillsSection.vue";
 import "../settings/settings.css";
+import { dragWindow, nativeBridge } from "../../app/layouts/windowDrag";
 import { permissionLabel } from "./workspace";
 
 const factory = useFactory(),
@@ -50,13 +50,16 @@ const READ_ONLY_SHELL = [
 ];
 const nav = [
   { group: "Agents", id: "agents", label: "Agents" },
-  { group: "Agents", id: "harnesses", label: "Harnesses and accounts" },
-  { group: "Connections", id: "mcp", label: "MCP servers" },
-  { group: "Connections", id: "skills", label: "Skills" },
-  { group: "Knowledge", id: "memory", label: "Memory" },
-  { group: "Safety", id: "permissions", label: "Permissions" },
+  { group: "Agents", id: "skills", label: "Skills" },
+  { group: "Workspace", id: "integrations", label: "Integrations" },
+  { group: "Workspace", id: "memory", label: "Memory" },
+  { group: "Workspace", id: "permissions", label: "Permissions" },
 ];
-const page = computed(() => String(route.params.page || "agents"));
+// Old links: MCP OAuth callbacks land on /settings/mcp (now Integrations), account links on /settings/harnesses (now Agents).
+const page = computed(() => {
+  const p = String(route.params.page || "agents");
+  return p === "mcp" ? "integrations" : p === "harnesses" ? "agents" : p;
+});
 const shown = computed(() => {
   const q = query.value.trim().toLowerCase();
   return q
@@ -86,7 +89,6 @@ async function move(i: number, by: -1 | 1) {
 }
 onMounted(async () => {
   if (!personas.loaded) void personas.load();
-  void personas.loadHarnesses();
   void personas.loadTemplates();
   const [s, r] = await Promise.allSettled([
     factory.loadSettings(),
@@ -98,12 +100,16 @@ onMounted(async () => {
 </script>
 <template>
   <div class="lg lg-settings-wrap">
-    <header class="lg-titlebar">
+    <header
+      class="lg-titlebar"
+      :class="{ native: !!nativeBridge }"
+      @mousedown="dragWindow"
+    >
       <RouterLink to="/" class="lg-btn ghost small"
         ><ArrowLeft class="icon" aria-hidden="true" />Back to app</RouterLink
       >
       <div class="crumb">
-        <b>Factory</b><span aria-hidden="true">/</span><span>{{ title }}</span>
+        <b>Settings</b><span aria-hidden="true">/</span><span>{{ title }}</span>
       </div>
     </header>
     <div class="lg-settings">
@@ -209,40 +215,10 @@ onMounted(async () => {
                 </div>
               </div>
             </div>
-          </template>
-
-          <template v-else-if="page === 'harnesses'">
-            <div class="lg-set-group">
-              <h2>Detected on this machine</h2>
-              <div class="lg-set-list">
-                <div
-                  v-for="h in personas.harnesses"
-                  :key="h.id"
-                  class="lg-set-row"
-                >
-                  <div class="txt">
-                    <b>{{ h.name }}</b><span
-                      >{{
-                        h.state === "signed_in"
-                          ? "Signed in"
-                          : h.state === "signed_out"
-                            ? "Not signed in"
-                            : "Not installed"
-                      }}
-                      · used by {{ h.used_by.join(", ") || "no agent" }}</span
-                    >
-                  </div>
-                  <Button small @click="personas.loadHarnesses()"
-                    >Check again</Button
-                  >
-                </div>
-                <div v-if="!personas.harnesses.length" class="lg-set-row">
-                  <div class="txt"><span>No harness list available.</span></div>
-                </div>
-              </div>
-            </div>
             <AgentsSection
               v-if="settings"
+              heading="Accounts"
+              hide-roles
               :settings="settings"
               :editable="session.isAdmin"
               :can-write="session.canWrite"
@@ -252,7 +228,7 @@ onMounted(async () => {
           </template>
 
           <ConnectionsSection
-            v-else-if="page === 'mcp'"
+            v-else-if="page === 'integrations'"
             :credentials-configured="runtime?.credentials_configured ?? true"
           />
 

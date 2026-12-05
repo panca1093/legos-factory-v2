@@ -1,4 +1,5 @@
 import { mount, flushPromises } from "@vue/test-utils";
+import { usePersonas } from "../../src/stores/personas";
 import { createPinia, setActivePinia } from "pinia";
 import { createRouter, createMemoryHistory } from "vue-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -1152,9 +1153,9 @@ it("an API-key account card shows this week's tokens and runs from the usage sum
   const { w } = await render();
   expect(sent("GET", "/api/v1/usage/summary")).toHaveLength(1);
   const claude = w.find('[data-agent="claude"]');
-  expect(claude.find('[data-test="week-line"]').text()).toBe(
-    "Last 7 days: 1.2K tokens · 3 runs",
-  );
+  expect(
+    claude.find('[data-account="ds"] [data-test="account-week-line"]').text(),
+  ).toBe("Last 7 days: 1.2K tokens · 3 runs");
   expect(w.find('[data-agent="codex"] [data-test="week-line"]').exists()).toBe(
     false,
   );
@@ -1195,7 +1196,7 @@ it("an API-key account that is not active shows its last 7 days on its own row",
   w.unmount();
 });
 
-it("a subscription account with bars still renders the usage block, and an API account with usage_error still says unavailable", async () => {
+it("a subscription account with bars still renders the usage block", async () => {
   routes["GET /api/v1/usage/summary"] = () => json({ days: 7, accounts: [] });
   agentsBody.agents[0].accounts = [
     acct({ usage: { session: { used_pct: 58 }, week: { used_pct: 10 } } }),
@@ -1203,26 +1204,6 @@ it("a subscription account with bars still renders the usage block, and an API a
   let r = await render();
   expect(r.w.find('[data-meter="session"]').exists()).toBe(true);
   expect(r.w.find('[data-test="week-line"]').exists()).toBe(false);
-  r.w.unmount();
-
-  agentsBody.agents[0].accounts = [
-    dsAcct({
-      active: true,
-      usage_error: "unavailable",
-      api: {
-        provider: "deepseek",
-        base_url: "https://api.deepseek.com/anthropic",
-        host: "api.deepseek.com",
-        models: {},
-        has_key: true,
-      },
-    }),
-  ];
-  r = await render();
-  expect(r.w.find('[data-test="usage-error"]').text()).toBe(
-    "Usage unavailable",
-  );
-  expect(r.w.find('[data-test="week-line"]').exists()).toBe(true);
   r.w.unmount();
 });
 
@@ -1241,97 +1222,9 @@ it("an API-key account with no usage this week says zero", async () => {
     }),
   ];
   const { w } = await render();
-  expect(w.find('[data-test="week-line"]').text()).toBe(
+  expect(w.find('[data-test="account-week-line"]').text()).toBe(
     "Last 7 days: 0 tokens · 0 runs",
   );
-  w.unmount();
-});
-
-it("role chips show only with 2+ accounts and PUT the account's new role list", async () => {
-  routes["PUT /api/v1/agents/claude/accounts/ds/roles"] = () =>
-    new Response(null, { status: 204 });
-  agentsBody.agents[0].accounts = [acct({ roles: [] }), dsAcct()];
-  const { w } = await render();
-  expect(w.find('[data-agent="codex"] .role-chip').exists()).toBe(false);
-  const row = w.find('[data-agent="claude"]');
-  const group = row.find('[aria-label="Roles for DeepSeek"]');
-  expect(group.findAll(".role-chip").map((c) => c.text())).toEqual([
-    "Foreman",
-    "Architect",
-    "Builder",
-    "Inspector",
-    "Chat",
-  ]);
-  const pressed = group
-    .findAll(".role-chip")
-    .map((c) => c.attributes("aria-pressed"));
-  expect(pressed).toEqual(["false", "false", "true", "false", "false"]);
-  await group.findAll(".role-chip")[3].trigger("click");
-  await flushPromises();
-  expect(
-    sent("PUT", "/api/v1/agents/claude/accounts/ds/roles")[0].body,
-  ).toEqual({ roles: ["builder", "inspector"] });
-  w.unmount();
-});
-
-it("role chips stay locked until the reload lands, so a second click builds on the first", async () => {
-  agentsBody.agents[0].accounts = [acct({ roles: [] }), dsAcct({ roles: [] })];
-  routes["PUT /api/v1/agents/claude/accounts/ds/roles"] = (body) => {
-    agentsBody.agents[0].accounts[1] = dsAcct({
-      roles: (body as { roles: string[] }).roles,
-    });
-    return new Response(null, { status: 204 });
-  };
-  const { w } = await render();
-  const chips = () =>
-    w
-      .find('[data-agent="claude"] [aria-label="Roles for DeepSeek"]')
-      .findAll(".role-chip");
-  const reload = routes["GET /api/v1/agents"];
-  let release!: () => void;
-  const gate = new Promise<void>((r) => (release = r));
-  routes["GET /api/v1/agents"] = async (b, u) => {
-    await gate;
-    return reload(b, u);
-  };
-  await chips()[2].trigger("click");
-  await flushPromises();
-  expect(chips().every((c) => c.attributes("disabled") !== undefined)).toBe(
-    true,
-  );
-  await chips()[3].trigger("click");
-  expect(sent("PUT", "/api/v1/agents/claude/accounts/ds/roles")).toHaveLength(
-    1,
-  );
-  release();
-  await flushPromises();
-  expect(chips()[3].attributes("disabled")).toBeUndefined();
-  await chips()[3].trigger("click");
-  await flushPromises();
-  expect(
-    sent("PUT", "/api/v1/agents/claude/accounts/ds/roles").map((c) => c.body),
-  ).toEqual([{ roles: ["builder"] }, { roles: ["builder", "inspector"] }]);
-  w.unmount();
-});
-
-it("a role chip held by another account names it and still moves the role", async () => {
-  routes["PUT /api/v1/agents/claude/accounts/ds/roles"] = () =>
-    new Response(null, { status: 204 });
-  agentsBody.agents[0].accounts = [
-    acct({ roles: ["chat"] }),
-    dsAcct({ roles: ["builder"] }),
-  ];
-  const { w } = await render();
-  const chats = w
-    .find('[data-agent="claude"] [aria-label="Roles for DeepSeek"]')
-    .findAll(".role-chip")[4];
-  expect(chats.attributes("aria-label")).toBe("Chat · on System default");
-  expect(chats.attributes("title")).toBe("Chat · on System default");
-  await chats.trigger("click");
-  await flushPromises();
-  expect(
-    sent("PUT", "/api/v1/agents/claude/accounts/ds/roles")[0].body,
-  ).toEqual({ roles: ["builder", "chat"] });
   w.unmount();
 });
 
@@ -1484,53 +1377,29 @@ it("Edit prefills an API account, keeps the key when blank, and PUTs to the api 
   w.unmount();
 });
 
-const stateOf = (w: W, label: string) =>
-  claudeRow(w)
-    .findAll(".acct")
-    .find((a) => a.find("b").text() === label)!;
-
-it("In use vs Idle: an account holding roles is in use even when another is active", async () => {
+it("an API-key account gets its own card with the agents pinned to it, and no role chips", async () => {
+  routes["GET /api/v1/usage/summary"] = () => json({ days: 7, accounts: [] });
   agentsBody.agents[0].accounts = [
-    acct({ roles: ["foreman", "architect", "inspector"] }),
-    dsAcct({ roles: ["builder", "chat"] }),
-  ];
-  const { w } = await render();
-  const ds = stateOf(w, "DeepSeek");
-  expect(ds.attributes("data-state")).toBe("in-use");
-  expect(ds.text()).toContain("In use");
-  expect(ds.text()).not.toContain("Idle");
-  expect(stateOf(w, "System default").attributes("data-state")).toBe("in-use");
-  w.unmount();
-});
-
-it("the active account covering unassigned roles keeps the unassigned wording", async () => {
-  agentsBody.agents[0].accounts = [
-    acct({ roles: [] }),
-    dsAcct({ roles: ["builder"] }),
-  ];
-  const { w } = await render();
-  const sys = stateOf(w, "System default");
-  expect(sys.attributes("data-state")).toBe("in-use");
-  expect(sys.text()).toContain("In use · unassigned roles");
-  w.unmount();
-});
-
-it("an account serving nothing is Idle and keeps its buttons enabled", async () => {
-  agentsBody.agents[0].accounts = [
-    acct({
-      active: true,
-      roles: ["foreman", "architect", "builder", "inspector", "chat"],
+    acct({ active: true }),
+    dsAcct({
+      active: false,
+      api: {
+        provider: "deepseek",
+        base_url: "https://api.deepseek.com/anthropic",
+        host: "api.deepseek.com",
+        models: {},
+        has_key: true,
+      },
     }),
-    dsAcct({ roles: [] }),
   ];
+  usePersonas().personas = [
+    { id: "p1", name: "Kai", harness: "claude", account: "" },
+    { id: "p2", name: "Dee", harness: "claude", account: "ds" },
+  ] as never;
   const { w } = await render();
-  const ds = stateOf(w, "DeepSeek");
-  expect(ds.attributes("data-state")).toBe("idle");
-  expect(ds.text()).toContain("Idle");
-  expect(ds.classes()).toContain("idle");
-  expect(
-    ds.find('[aria-label="Use DeepSeek"]').attributes("disabled"),
-  ).toBeUndefined();
-  expect(stateOf(w, "System default").attributes("data-state")).toBe("in-use");
+  const card = w.find('[data-agent="claude"] [data-account="ds"]');
+  expect(card.text()).toContain("via");
+  expect(card.find('[data-test="used-by"]').text()).toBe("Used by Dee");
+  expect(w.find('[data-agent="claude"] .role-chips').exists()).toBe(false);
   w.unmount();
 });
